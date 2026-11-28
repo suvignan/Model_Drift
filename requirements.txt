@@ -1,0 +1,13 @@
+# Same versions as ../Fraud Detection ("ml environment", Python 3.13.5) so the champion model loads on Day 5.
+pandas==3.0.6
+numpy==2.5.3
+scipy==1.18.1
+matplotlib==3.11.2
+pyarrow==25.0.1
+scikit-learn==1.9.1
+xgboost==3.4.1        # fraud champion is XGBoost (models/model.json)
+ipykernel==7.4.0
+jupyter
+dvc==3.67.1           # same as the fraud project
+# The fraud project's own feature code (pyproject.toml makes it installable). Reused, never rewritten.
+-e "../Fraud Detection"
