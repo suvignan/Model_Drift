@@ -3,4 +3,4 @@ outs:
   size: 60581298
   nfiles: 3
   hash: md5
-  path: processed
+  path: fraud

@@ -2,6 +2,16 @@
 
 Drift monitoring for the [Fraud-Detection](https://github.com/suvignan/Fraud-Detection) champion model (XGBoost, Sparkov data).
 
+## Layout: one folder per service
+
+```
+data/raw/<service>/          # inputs (git-ignored)
+data/processed/<service>/    # windows and scores (tracked with DVC: data/processed/<service>.dvc)
+notebooks/<service>/         # one notebook per day
+```
+
+Services: `fraud` (now), `tickets` (Day 7), `recsys` (Day 8). Each notebook starts with one paths cell (`ROOT`, `SERVICE`, `RAW`, `PROC`), so no path is hard-coded anywhere else.
+
 ## Setup from a fresh clone
 
 This project depends on the fraud repo in three ways:
@@ -48,22 +58,22 @@ python -m venv .venv
 
 ```powershell
 # Windows (hardlinks: no admin needed, no extra disk space)
-New-Item -ItemType HardLink -Path data\raw\fraudTrain.csv -Target "..\Fraud Detection\data\raw\fraudTrain.csv"
-New-Item -ItemType HardLink -Path data\raw\fraudTest.csv  -Target "..\Fraud Detection\data\raw\fraudTest.csv"
+New-Item -ItemType HardLink -Path data\raw\fraud\fraudTrain.csv -Target "..\Fraud Detection\data\raw\fraudTrain.csv"
+New-Item -ItemType HardLink -Path data\raw\fraud\fraudTest.csv  -Target "..\Fraud Detection\data\raw\fraudTest.csv"
 ```
 
 ```bash
 # Linux/macOS
-ln -s "../../Fraud Detection/data/raw/fraudTrain.csv" data/raw/
-ln -s "../../Fraud Detection/data/raw/fraudTest.csv"  data/raw/
+ln -s "../../../Fraud Detection/data/raw/fraudTrain.csv" data/raw/fraud/
+ln -s "../../../Fraud Detection/data/raw/fraudTest.csv"  data/raw/fraud/
 ```
 
 ### 4. Processed windows
 
-Either pull them (`dvc pull`, once a remote is configured for this repo), or rebuild them by running `notebooks/01_windows.ipynb` top to bottom. It writes:
+Either pull them (`dvc pull`, once a remote is configured for this repo), or rebuild them by running `notebooks/fraud/01_windows.ipynb` top to bottom. It writes:
 
 | File | What it is |
 |---|---|
-| `data/processed/reference.parquet` | the champion's train split: what the model learned from |
-| `data/processed/val.parquet` | the champion's val split: the performance baseline |
-| `data/processed/current.parquet` | fraudTest with a `month` column: the windows to monitor 
+| `data/processed/fraud/reference.parquet` | the champion's train split: what the model learned from |
+| `data/processed/fraud/val.parquet` | the champion's val split: the performance baseline |
+| `data/processed/fraud/current.parquet` | fraudTest with a `month` column: the windows to monitor 
