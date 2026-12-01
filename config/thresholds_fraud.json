@@ -1,0 +1,104 @@
+{
+  "meta": {
+    "created": "2026-11-30",
+    "rule": "amber = max(q99_random at a typical month size, max of month-block null); red = 2 * amber",
+    "typical_month": "median q99 over the sizes of 2020-07..2020-12 (sizes only, not scores)",
+    "month_block_excluded": {
+      "2019-01": "data start-up: every card new",
+      "2019-02": "data start-up",
+      "2020-03": "partial (20 of 31 days)"
+    },
+    "partial_windows": "get a level for information but never alert",
+    "monitor_only": {
+      "card_avg_amt_before": "running average matures by construction; Day 9 decides"
+    },
+    "bins": 10,
+    "eps": 0.0001,
+    "n_draws": 200,
+    "seed": 42,
+    "reference": "train split 2019-01-01..2020-03-20"
+  },
+  "features": {
+    "amt": {
+      "kind": "psi",
+      "amber": 0.00029057034347797716,
+      "red": 0.0005811406869559543,
+      "source": "q99_random",
+      "q99_random_typical_month": 0.00029057034347797716,
+      "month_block_max": 0.00023932075669041655,
+      "alert": true
+    },
+    "age": {
+      "kind": "psi",
+      "amber": 0.0026931178231698392,
+      "red": 0.0053862356463396785,
+      "source": "month_max (2019-03)",
+      "q99_random_typical_month": 0.0002977808304420806,
+      "month_block_max": 0.0026931178231698392,
+      "alert": true
+    },
+    "secs_since_last": {
+      "kind": "psi",
+      "amber": 0.28262072517821346,
+      "red": 0.5652414503564269,
+      "source": "month_max (2019-12)",
+      "q99_random_typical_month": 0.0003143809583522714,
+      "month_block_max": 0.28262072517821346,
+      "alert": true
+    },
+    "card_avg_amt_before": {
+      "kind": "psi",
+      "amber": 0.07636649572999571,
+      "red": 0.15273299145999142,
+      "source": "month_max (2019-03)",
+      "q99_random_typical_month": 0.000340591818116932,
+      "month_block_max": 0.07636649572999571,
+      "alert": false
+    },
+    "amt_ratio": {
+      "kind": "psi",
+      "amber": 0.0029376165034394365,
+      "red": 0.005875233006878873,
+      "source": "month_max (2019-12)",
+      "q99_random_typical_month": 0.00031932983988491284,
+      "month_block_max": 0.0029376165034394365,
+      "alert": true
+    },
+    "hour": {
+      "kind": "psi",
+      "amber": 0.00029215355726908024,
+      "red": 0.0005843071145381605,
+      "source": "q99_random",
+      "q99_random_typical_month": 0.00029215355726908024,
+      "month_block_max": 0.00027944127656235365,
+      "alert": true
+    },
+    "txn_count_24h": {
+      "kind": "psi",
+      "amber": 0.8450925038026607,
+      "red": 1.6901850076053213,
+      "source": "month_max (2019-12)",
+      "q99_random_typical_month": 0.00022717991966833648,
+      "month_block_max": 0.8450925038026607,
+      "alert": true
+    },
+    "category": {
+      "kind": "js",
+      "amber": 0.008283429632661578,
+      "red": 0.016566859265323156,
+      "source": "q99_random",
+      "q99_random_typical_month": 0.008283429632661578,
+      "month_block_max": 0.007489482841780617,
+      "alert": true
+    },
+    "is_first_txn": {
+      "kind": "js",
+      "amber": 0.022160453791300043,
+      "red": 0.044320907582600086,
+      "source": "month_max (2019-06)",
+      "q99_random_typical_month": 0.003929479822780288,
+      "month_block_max": 0.022160453791300043,
+      "alert": true
+    }
+  }
+}
