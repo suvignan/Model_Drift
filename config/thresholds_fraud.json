@@ -16,7 +16,9 @@
     "eps": 0.0001,
     "n_draws": 200,
     "seed": 42,
-    "reference": "train split 2019-01-01..2020-03-20"
+    "reference": "train split 2019-01-01..2020-03-20",
+    "luck_size_aware": "Day 9: luck_amber(n) = c * (bins - 1) * (1/n_ref + 1/n), c = q99/mean of the random-row null per feature (about 2), so every window size gets its own luck threshold and partial windows no longer need an exception",
+    "materiality_rule": "material = score PSI > 0.00054 (score-PSI luck q99 for a typical month) OR |alert-rate change| > 10% relative; floor = input PSI of the smallest material shift. Combined into amber on Day 9: amber = max(luck q99, month-block max, materiality floor)"
   },
   "features": {
     "amt": {
@@ -26,7 +28,12 @@
       "source": "q99_random",
       "q99_random_typical_month": 0.00029057034347797716,
       "month_block_max": 0.00023932075669041655,
-      "alert": true
+      "alert": true,
+      "materiality": {
+        "input_psi_floor": 0.014920445131531831,
+        "first_material_shift": "x 1.10",
+        "source": "Day 5 subtask 7: synthetic shifts on val, rescored with the champion"
+      }
     },
     "age": {
       "kind": "psi",
@@ -71,7 +78,12 @@
       "source": "q99_random",
       "q99_random_typical_month": 0.00029215355726908024,
       "month_block_max": 0.00027944127656235365,
-      "alert": true
+      "alert": true,
+      "materiality": {
+        "input_psi_floor": 0.0016955152560744684,
+        "first_material_shift": "+1h on 50%",
+        "source": "Day 5 subtask 7: synthetic shifts on val, rescored with the champion"
+      }
     },
     "txn_count_24h": {
       "kind": "psi",

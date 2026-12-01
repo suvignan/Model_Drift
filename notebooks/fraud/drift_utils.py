@@ -76,7 +76,7 @@ def psi(ref, cur, bins=10, eps=0.0001):
     # 10. Per-bin table, with a label showing each bin's range
     bin_labels = []
     for k in range(len(edges) - 1):
-        bin_labels.append(f"{edges[k]:.2f} to {edges[k+1]:.2f}")
+        bin_labels.append(f"{edges[k]:.4g} to {edges[k+1]:.4g}")   # 4 significant digits, so tiny scores stay readable
     bin_labels.append("NaN")
 
     table = pd.DataFrame({
