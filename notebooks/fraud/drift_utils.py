@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 from scipy.spatial.distance import jensenshannon
 from scipy.stats import chi2_contingency
+from sklearn.metrics import precision_score, recall_score, roc_auc_score
 
 # Which score each feature uses (Day 3, subtask 7)
 FEATURE_KIND = {
@@ -211,3 +212,186 @@ def score_from_counts(ref_counts, cur_counts, kind, eps=1e-4):
         total, _ = psi_from_props(ref_p, cur_p, eps)
         return total
     return jensenshannon(ref_p, cur_p, base=2)
+
+
+# ---------- Day 4: levels and the window rule (moved here from 04_thresholds.ipynb) ----------
+
+def feature_level(score, amber, red):
+    """green / amber / red for one score."""
+    if score >= red:
+        return "red"
+    elif score >= amber:
+        return "amber"
+    else:
+        return "green"
+
+
+def window_level(feature_levels, top_features):
+    """One level for a whole window.
+
+    red   = any top feature is red, OR 2+ features are red
+    amber = any feature is amber or red
+    green = otherwise
+    """
+    red_count = 0
+    top_feature_red = False
+    any_amber_or_red = False
+    for feature, level in feature_levels.items():
+        if level == "red":
+            red_count = red_count + 1
+            if feature in top_features:
+                top_feature_red = True
+        if level == "amber" or level == "red":
+            any_amber_or_red = True
+    if top_feature_red or red_count >= 2:
+        return "red"
+    elif any_amber_or_red:
+        return "amber"
+    else:
+        return "green"
+
+
+# ---------- Day 5: bootstrap range (moved here from 05_model_side.ipynb) ----------
+
+def boot_ci(y, s, metric_fn, n_boot=500, seed=42):
+    """Resample rows with replacement, recompute the metric; return (point, low, high) = a 95% range."""
+    rng = np.random.default_rng(seed)
+    y = np.asarray(y)
+    s = np.asarray(s)
+    point = metric_fn(y, s)
+    vals = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(y), len(y))
+        if y[idx].sum() == 0:          # a fake window with no frauds can't be scored
+            continue
+        vals.append(metric_fn(y[idx], s[idx]))
+    low, high = np.percentile(vals, [2.5, 97.5])
+    return point, low, high
+
+
+# ---------- Day 6: inject drift and run every detector ----------
+
+def weighted_sample(df, weights, n=70_000, seed=42):
+    """n rows drawn WITH replacement, row i with probability weights[i] / sum(weights)."""
+    rng = np.random.default_rng(seed)
+    p = np.asarray(weights, dtype=float)
+    p = p / p.sum()
+    idx = rng.choice(len(df), size=n, replace=True, p=p)
+    return df.iloc[idx].reset_index(drop=True)
+
+
+def make_context(reference, val, thresholds, top_features, score_fn, thresh):
+    """Everything run_detectors needs, prepared ONCE (rulers, baselines, model).
+
+    reference    : the train split (input-drift baseline)
+    val          : the val split (score and performance baseline)
+    thresholds   : the loaded config/thresholds_fraud.json
+    top_features : the top-3 features by gain
+    score_fn     : function(df) -> fraud scores, through the fraud repo's own pipeline
+    thresh       : the alert cutoff (0.90)
+    """
+    ctx = {"thresholds": thresholds["features"], "top_features": top_features,
+           "score_fn": score_fn, "thresh": thresh}
+
+    # input rulers: one profile per feature, built on the reference (Day 4)
+    ctx["profiles"] = {}
+    for feature, kind in FEATURE_KIND.items():
+        ctx["profiles"][feature] = make_profile(reference[feature], kind)
+
+    # score ruler: val deciles + tail quantiles + the cutoff (Day 5)
+    val_scores = score_fn(val)
+    deciles = np.quantile(val_scores, np.linspace(0, 1, 11))
+    tail = np.quantile(val_scores, [0.95, 0.99, 0.995, 0.999])
+    edges = np.unique(np.concatenate([deciles, tail, [thresh]]))
+    edges[0], edges[-1] = -np.inf, np.inf
+    ctx["score_edges"] = edges
+    ctx["val_score_counts"] = bin_counts_numeric(val_scores, edges)
+    ctx["val_score_ids"] = bucket_ids(val_scores, {"kind": "psi", "edges": edges, "counts": ctx["val_score_counts"]})
+    ctx["score_q99"] = {}            # filled on demand, one luck level per window size
+
+    # val's behaviour at the cutoff (for the prior-drift check) and its recall range
+    y = val["is_fraud"].values
+    alert = val_scores >= thresh
+    ctx["val_alert_rate"] = alert.mean()
+    ctx["val_TPR"] = (alert & (y == 1)).sum() / (y == 1).sum()
+    ctx["val_FPR"] = (alert & (y == 0)).sum() / (y == 0).sum()
+    recall_at = lambda yy, ss: recall_score(yy, ss >= thresh)
+    _, lo, hi = boot_ci(y, val_scores, recall_at, n_boot=200, seed=42)
+    ctx["val_recall_lo"] = lo
+    ctx["val_recall_hi"] = hi
+    return ctx
+
+
+def score_null_q99(ctx, n, n_draws=200, seed=42):
+    """Luck level of the score PSI for a window of n rows: random val rows vs the rest (Day 5). Cached per n."""
+    if n in ctx["score_q99"]:
+        return ctx["score_q99"][n]
+    full = ctx["val_score_counts"]
+    ids = ctx["val_score_ids"]
+    rng = np.random.default_rng(seed)
+    nulls = []
+    for _ in range(n_draws):
+        # n can be larger than val (e.g. 300k): then the fake window is drawn with replacement
+        idx = rng.choice(len(ids), size=n, replace=n > len(ids))
+        sample = np.bincount(ids[idx], minlength=len(full))
+        rest = full - sample if n <= len(ids) else full
+        nulls.append(score_from_counts(rest, sample, "psi"))
+    ctx["score_q99"][n] = float(np.quantile(nulls, 0.99))
+    return ctx["score_q99"][n]
+
+
+def run_detectors(win, name, ctx):
+    """All signals for one window, measured the same way every time."""
+    thresh = ctx["thresh"]
+    out = {"scenario": name, "n": len(win), "frauds": int(win["is_fraud"].sum()),
+           "fraud_rate_%": win["is_fraud"].mean() * 100}
+
+    # 1. INPUT: each feature's score vs the reference, its level, and the window level (Day 4)
+    input_scores = {}
+    input_levels = {}
+    best_feature = None
+    best_ratio = -1.0
+    for feature, kind in FEATURE_KIND.items():
+        profile = ctx["profiles"][feature]
+        score = score_from_counts(profile["counts"], window_counts(win[feature], profile), kind)
+        t = ctx["thresholds"][feature]
+        input_scores[feature] = float(score)
+        input_levels[feature] = feature_level(score, t["amber"], t["red"])
+        if t["alert"] and score / t["amber"] > best_ratio:
+            best_ratio = score / t["amber"]
+            best_feature = feature
+    alerting = {}
+    for feature in input_levels:
+        if ctx["thresholds"][feature]["alert"]:
+            alerting[feature] = input_levels[feature]
+    out["input_scores"] = input_scores
+    out["input_levels"] = input_levels
+    out["window_level"] = window_level(alerting, ctx["top_features"])
+    out["top_feature"] = best_feature
+    out["top_ratio"] = best_ratio            # score / amber of the top feature
+
+    # 2. SCORE: rescore with the fraud repo pipeline; score PSI vs val and its level; alert rate (Day 5)
+    scores = ctx["score_fn"](win)
+    win_counts = bin_counts_numeric(scores, ctx["score_edges"])
+    score_psi = score_from_counts(ctx["val_score_counts"], win_counts, "psi")
+    q99 = score_null_q99(ctx, len(win))
+    out["score_psi"] = float(score_psi)
+    out["score_q99"] = q99
+    out["score_level"] = feature_level(score_psi, q99, 2 * q99)
+    alert_rate = (scores >= thresh).mean()
+    out["alert_rate_%"] = alert_rate * 100
+    out["alert_rate_change_%"] = (alert_rate - ctx["val_alert_rate"]) / ctx["val_alert_rate"] * 100
+
+    # 3. PERFORMANCE (needs labels): recall and precision with ranges, the prior-drift check, ROC-AUC (Day 5)
+    y = win["is_fraud"].values
+    recall_at = lambda yy, ss: recall_score(yy, ss >= thresh)
+    prec_at = lambda yy, ss: precision_score(yy, ss >= thresh, zero_division=0)
+    out["recall"], out["recall_lo"], out["recall_hi"] = boot_ci(y, scores, recall_at, n_boot=200, seed=42)
+    out["precision"], out["precision_lo"], out["precision_hi"] = boot_ci(y, scores, prec_at, n_boot=200, seed=42)
+    out["recall_overlaps_val"] = bool((out["recall_lo"] <= ctx["val_recall_hi"]) and (out["recall_hi"] >= ctx["val_recall_lo"]))
+    pi = y.mean()
+    TPR = ctx["val_TPR"]
+    FPR = ctx["val_FPR"]
+    out["expected_precision"] = pi * TPR / (pi * TPR + (1 - pi) * FPR)
+    out["roc_auc"] = roc_auc_score(y, scores)
+    return out

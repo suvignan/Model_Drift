@@ -11,3 +11,6 @@ jupyter
 dvc==3.67.1           # same as the fraud project
 # The fraud project's own feature code (pyproject.toml makes it installable). Reused, never rewritten.
 -e "../Fraud Detection"
+# Day 7 ticket router: its src/serving.py imports these at the top (same versions as its nlp venv)
+onnxruntime==1.31.1
+tokenizers==0.23.3
