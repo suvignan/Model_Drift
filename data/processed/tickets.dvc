@@ -1,0 +1,6 @@
+outs:
+- md5: c41dc92ec23d69c8f3c3e758258ef9c5.dir
+  size: 2356903
+  nfiles: 12
+  hash: md5
+  path: tickets

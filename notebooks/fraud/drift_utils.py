@@ -253,8 +253,9 @@ def window_level(feature_levels, top_features):
 
 # ---------- Day 5: bootstrap range (moved here from 05_model_side.ipynb) ----------
 
-def boot_ci(y, s, metric_fn, n_boot=500, seed=42):
-    """Resample rows with replacement, recompute the metric; return (point, low, high) = a 95% range."""
+def boot_ci(y, s, metric_fn, n_boot=500, seed=42, skip_no_positive=True):
+    """Resample rows with replacement, recompute the metric; return (point, low, high) = a 95% range.
+    skip_no_positive: binary 0/1 labels only (fraud). Pass False for multi-class labels (tickets)."""
     rng = np.random.default_rng(seed)
     y = np.asarray(y)
     s = np.asarray(s)
@@ -262,7 +263,7 @@ def boot_ci(y, s, metric_fn, n_boot=500, seed=42):
     vals = []
     for _ in range(n_boot):
         idx = rng.integers(0, len(y), len(y))
-        if y[idx].sum() == 0:          # a fake window with no frauds can't be scored
+        if skip_no_positive and y[idx].sum() == 0:   # a fake window with no frauds can't be scored
             continue
         vals.append(metric_fn(y[idx], s[idx]))
     low, high = np.percentile(vals, [2.5, 97.5])

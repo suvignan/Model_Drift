@@ -1,0 +1,69 @@
+{
+  "meta": {
+    "created": "2026-12-03",
+    "rule": "amber = max(q99 of random-row luck null at a typical month size, max of month-block null); red = 2 * amber",
+    "typical_month": "median size of 2025-01..2025-05 = 56132",
+    "text_reference": "fixed random 200,000-row sample of train 2023-01..2024-12 (seed 42)",
+    "model_reference": "val 2025-01..2025-02 (train scores are overconfident)",
+    "model_signals_no_month_block": "val has only 2 months; train months can't be used (overconfident scores)",
+    "month_block_note": "train-sample months are ~8,333 rows, smaller than a live month, so the month-block max is partly size noise (size-aware luck: Day 9)",
+    "bins": 10,
+    "eps": 0.0001,
+    "n_draws": 200,
+    "seed": 42,
+    "materiality": "Day 9"
+  },
+  "signals": {
+    "n_tokens": {
+      "kind": "psi",
+      "source_text": true,
+      "logged_today": false,
+      "amber": 0.02599935653537978,
+      "red": 0.05199871307075956,
+      "source": "month_block_max",
+      "q99_random_typical_month": 0.0005148819026464842,
+      "month_block_max": 0.02599935653537978,
+      "month_block_argmax": "2023-05"
+    },
+    "oov_rate": {
+      "kind": "psi",
+      "source_text": true,
+      "logged_today": false,
+      "amber": 0.006010743404723496,
+      "red": 0.012021486809446992,
+      "source": "month_block_max",
+      "q99_random_typical_month": 0.00011431546922725451,
+      "month_block_max": 0.006010743404723496,
+      "month_block_argmax": "2024-09"
+    },
+    "redaction_share": {
+      "kind": "psi",
+      "source_text": true,
+      "logged_today": false,
+      "amber": 0.017699811714736446,
+      "red": 0.03539962342947289,
+      "source": "month_block_max",
+      "q99_random_typical_month": 0.00042894034058203295,
+      "month_block_max": 0.017699811714736446,
+      "month_block_argmax": "2023-09"
+    },
+    "conf": {
+      "kind": "psi",
+      "source_text": false,
+      "logged_today": true,
+      "amber": 0.0007665018792079154,
+      "red": 0.0015330037584158308,
+      "source": "q99_random",
+      "q99_random_typical_month": 0.0007665018792079154
+    },
+    "team_mix": {
+      "kind": "js",
+      "source_text": false,
+      "logged_today": true,
+      "amber": 0.011002168235906643,
+      "red": 0.022004336471813286,
+      "source": "q99_random",
+      "q99_random_typical_month": 0.011002168235906643
+    }
+  }
+}
