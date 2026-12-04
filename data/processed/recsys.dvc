@@ -1,0 +1,6 @@
+outs:
+- md5: c18ab70de75d335a1910c8c929b698a0.dir
+  size: 148148845
+  nfiles: 10
+  hash: md5
+  path: recsys

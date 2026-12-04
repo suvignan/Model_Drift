@@ -1,0 +1,30 @@
+{
+  "meta": {
+    "created": "2026-12-04",
+    "rule": "one-week-stale popularity signals over 51 weeks (2019-09-25..2020-09-22); distances: amber = q95, red = q99; similarity (top100_overlap): amber = q05, red = q01",
+    "why_percentiles": "51 weekly values: enough for a percentile, steadier than the max (Day 4 had few blocks)",
+    "signals_definition": "week w vs week w-1; top-1000 of w-1 + 'other' for JS; dead_pop30 = share of w-1's top-30 with 0 sales in w",
+    "frozen_system_use": "the frozen system is h weeks stale, so compare its signals (vs week 9) with these one-week-stale bands",
+    "materiality": "Day 9"
+  },
+  "signals": {
+    "pop_js": {
+      "direction": "high_is_bad",
+      "amber": 0.2056325617590681,
+      "red": 0.23013902015532667,
+      "source": "q95/q99 of 51 weeks"
+    },
+    "dead_pop30": {
+      "direction": "high_is_bad",
+      "amber": 0.03333333333333333,
+      "red": 0.06666666666666667,
+      "source": "q95/q99 of 51 weeks (0.000/0.017) with a floor of 1 and 2 dead articles out of 30"
+    },
+    "top100_overlap": {
+      "direction": "low_is_bad",
+      "amber": 0.31,
+      "red": 0.28500000000000003,
+      "source": "q05/q01 of 51 weeks"
+    }
+  }
+}

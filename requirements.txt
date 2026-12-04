@@ -14,3 +14,7 @@ dvc==3.67.1           # same as the fraud project
 # Day 7 ticket router: its src/serving.py imports these at the top (same versions as its nlp venv)
 onnxruntime==1.31.1
 tokenizers==0.23.3
+# Day 8 recommender: ALS library (same version as the recsys repo: its matrix layout changed between versions)
+implicit==0.7.3
+# The recommender's own code (setup.py makes `import recsys` work). Reused, never rewritten.
+-e "../Recommendation System"
