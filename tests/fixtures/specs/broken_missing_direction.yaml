@@ -1,0 +1,8 @@
+# Broken on purpose: the signal has no direction, so nobody knows if high or low is bad
+service: broken
+windows: {cadence: weekly}
+baselines: {inputs: {name: reference}}
+signals:
+  - {name: amt, layer: input, kind: psi, alert: true, block: 0.001}
+window_rule: {amber: "any alerting signal amber"}
+actions: {amber: {who: someone}}

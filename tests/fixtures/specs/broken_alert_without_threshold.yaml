@@ -1,0 +1,8 @@
+# Broken on purpose: an alerting signal with no luck, block or materiality: it could never fire
+service: broken
+windows: {cadence: weekly}
+baselines: {inputs: {name: reference}}
+signals:
+  - {name: amt, layer: input, kind: psi, direction: high, alert: true}
+window_rule: {amber: "any alerting signal amber"}
+actions: {amber: {who: someone}}

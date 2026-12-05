@@ -1,0 +1,110 @@
+# Monitoring spec: recommender (repurchase + ALS filler + last-week popularity).
+# Same structure as monitoring_spec_fraud.yaml. Evidence: notebooks/recsys/08_recsys_decay.ipynb, notebooks/09_spec.ipynb.
+service: recsys
+version: 1
+owner: "recsys-ml (Shadow)"
+model:
+  repo: suvignan/Recommendation_System
+  artifact: "lists table + ALS factors"
+  threshold_param: params.yaml#gate.min_lift_over_popularity
+
+windows:
+  cadence: weekly
+  length_days: 7
+  min_rows: 20000                  # buyers per week; Day 8 weeks had 63k-120k
+  label_delay_days: 7              # purchases of the week are known one week later
+
+baselines:
+  label_free:
+    name: training_week_of_served_table   # Day 8: compare this week's sales with the week the table was built on
+  thresholds_from:
+    desc: "51 one-week-stale weeks 2019-10-02..2020-09-16 (Day 8): distances q95/q99, overlap q05/q01"
+  performance:
+    name: fresh_popularity         # last-week popularity on the SAME customers, SAME week
+  seasonal:
+    name: same_week_2019           # open item: 2019 summer weeks not computed yet (Day 10)
+
+components:                        # Day 8: each part has its own cadence and failure severity
+  lists: {cadence: weekly, on_failure: page}
+  als: {cadence: 4w, on_failure: warn, max_staleness_weeks: 4}   # hybrid kept 87% of the gap closed up to h=6
+
+gate:                              # decision 12: two steps, so a strong-popularity week can't block a healthy build
+  pass_if_lift_at_least: 2.0
+  pass_if_beats_live_build_above: 1.5   # 1.5 <= lift < 2.0 passes only if it beats the served build on the same week
+  fail_below: 1.5                       # ALS + popularity without repurchase was 1.55x on test
+
+data_contracts:
+  - {field: lists, rule: exactly_k_distinct, k: 10}
+  - {field: article_id, rule: in_catalog}
+  - {field: als_age_weeks, rule: max, max: 4}
+
+signals:
+  - name: pop_js
+    layer: input
+    kind: js
+    direction: high
+    alert: true
+    block: 0.2056                  # q95 of 51 weeks
+    block_red: 0.2301              # q99
+  - name: top100_overlap
+    layer: input
+    kind: overlap
+    direction: low
+    alert: true
+    block: 0.310                   # q05
+    block_red: 0.285               # q01
+  - name: dead_pop30
+    layer: input
+    kind: share
+    direction: high
+    alert: true
+    block: 0.0333                  # q95 = 0, so a floor: 1 dead article out of 30
+    block_red: 0.0667              # 2 out of 30
+  - name: cold_article_share
+    layer: input
+    kind: share
+    direction: high
+    alert: false                   # tracks staleness (Spearman 0.96 on levels) but has no week-to-week null yet
+  - name: dead_list_share
+    layer: input
+    kind: share
+    direction: high
+    alert: false
+  - name: source_mix
+    layer: score
+    kind: share
+    source: log
+    direction: high
+    alert: false                   # repurchase / bucket / global share; explains, never pages
+  - name: lift_over_popularity
+    layer: label
+    kind: ratio
+    direction: low
+    alert: true
+    label_delay_days: 7
+    min_events: 20000              # buyers
+    block: 2.0                     # the gate line
+    block_red: 1.5                 # the gate floor
+    amber_in_a_row_for_red: 2
+  - name: recall_at_10
+    layer: label
+    kind: metric
+    direction: low
+    alert: false                   # easy and hard weeks move it; lift cancels that, so lift is the alerting form
+    label_delay_days: 7
+    min_events: 20000
+
+window_rule:
+  red:
+    top_features: []
+    min_red_inputs: 1
+    red_layers: [label]
+    contracts: true
+  amber: "any alerting signal amber"
+  monitor_only_shown: true
+
+actions:
+  amber: {who: "recsys-ml on duty", what: "check the weekly report within 2 working days", automatic: none, cooldown_days: 7}
+  red: {who: "recsys-ml on duty", what: "within 1 working day: why did the lists go stale or the lift fall?", automatic: "rebuild the lists from last week and send them through the gate; if the gate fails, serve last-week popularity (reversible, pre-approved)", cooldown_days: 7}
+  lists_job_failed: {who: "recsys-ml on duty", what: "page: fix the job the same day", automatic: "keep serving last week's lists", cooldown_days: 0}
+  als_job_failed: {who: "recsys-ml on duty", what: "warning: fix within 4 weeks", automatic: none, cooldown_days: 7}

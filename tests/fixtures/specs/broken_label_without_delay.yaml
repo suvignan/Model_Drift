@@ -1,0 +1,8 @@
+# Broken on purpose: a label signal that doesn't say how late its labels arrive
+service: broken
+windows: {cadence: weekly}
+baselines: {inputs: {name: reference}}
+signals:
+  - {name: recall, layer: label, kind: metric_ci, direction: low, alert: true, min_events: 250}
+window_rule: {amber: "any alerting signal amber"}
+actions: {amber: {who: someone}}

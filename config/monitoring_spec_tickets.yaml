@@ -1,0 +1,138 @@
+# Monitoring spec: support-ticket router (TF-IDF + logistic regression).
+# Same structure as monitoring_spec_fraud.yaml. Evidence: notebooks/tickets/07_ticket_drift.ipynb, notebooks/09_spec.ipynb.
+service: tickets
+version: 1
+owner: "ticket-ml (Shadow)"
+model:
+  repo: suvignan/Ticket-router
+  artifact: models/manifest.json (lr)
+  threshold_param: params.yaml#serving.thresholds.lr   # 0.6: confidence below -> human review
+
+windows:
+  cadence: weekly
+  length_days: 28
+  min_rows: 5000                   # train months had 9k-27k tickets; below 5k the mix is too noisy
+
+baselines:
+  drift:
+    name: rolling_recent           # decision 11: alert vs the last 2 scored months, not train
+    months: 2
+    desc: "against train, every 2025 month was red on every signal (Day 7)"
+  far_from_training:
+    name: train                    # kept as a monitor-only line
+    desc: "train 2023-01..2024-12"
+  performance:
+    name: val
+    desc: "2025-01..2025-02"
+
+data_contracts:
+  - {field: narrative, rule: not_empty_share, min_share: 0.99}
+  - {field: narrative, rule: max_chars, max: 35000}      # router params.yaml serving.max_chars
+  - {field: narrative, rule: contains_share, pattern: "XXXX", min_share: 0.25}
+    # Day 7 review: CFPB redaction marker. Train months 0.82-0.87, 2025 months 0.47-0.60 (new letter templates,
+    # a real change). A redaction-format change (e.g. "[REDACTED]") drops it to ~0 at once.
+
+estimators:
+  label_mix: {method: BBSE, from: log, confusion_matrix: val}   # Day 7: cut the naive mix error by 1/3
+
+signals:
+  # ---------- from the router log (available now). Thresholds = max of "month vs previous 2 months"
+  # over the 22 train months 2023-03..2024-12 (Day 9); red = 2 x amber. No luck part: train months
+  # (9k-27k rows) are smaller than live months, so their max already includes more noise.
+  - name: team_mix_pred
+    layer: score
+    kind: js
+    source: log
+    direction: high
+    alert: true
+    block: 0.0607                  # 2024-06
+  - name: conf
+    layer: score
+    kind: psi
+    source: log
+    direction: high
+    alert: true
+    block: 0.0398                  # 2024-06
+  - name: text_len
+    layer: input
+    kind: psi
+    source: log
+    direction: high
+    alert: true
+    desc: "tokens after clean_text"
+    block: 0.0163                  # 2024-06
+  - name: review_rate_change
+    layer: workload
+    kind: rate_change
+    source: log
+    direction: high
+    alert: false                   # capacity signal (Day 7: the January burst was capacity, not retraining)
+    block: 0.25
+    block_red: 0.50
+  - name: team_mix_vs_train
+    layer: score
+    kind: js
+    source: log
+    direction: high
+    alert: false                   # "how far from training" line, never pages
+    block: 0.0110
+
+  # ---------- per-request metrics: switched on when Day 11 logging exists
+  - name: oov_rate
+    layer: input
+    kind: psi
+    source: request_metrics
+    active: false
+    direction: high
+    alert: true
+    block: 0.0060                  # Day 7 month-block vs train; recalibrate vs the rolling reference on Day 11
+  - name: n_placeholders
+    layer: input
+    kind: psi
+    source: request_metrics
+    active: false
+    direction: high
+    alert: true
+    block: 0.0177                  # Day 7 redaction_share month-block; exact count replaces startswith('redacted')
+  - name: top2_margin
+    layer: score
+    kind: psi
+    source: request_metrics
+    active: false
+    direction: high
+    alert: false                   # no null yet; calibrate on Day 11 before it can alert
+  - name: domain_classifier_auc
+    layer: input
+    kind: auc
+    source: offline_sample
+    direction: high
+    alert: false                   # decision 16: offline, vs a recent reference; AUC 0.85 even on the control vs train
+
+  # ---------- labels
+  - name: macro_f1
+    layer: label
+    kind: metric_ci
+    direction: low
+    alert: true
+    label_delay_days: 14           # assumption: the final team is known once the ticket is resolved; confirm on Day 11
+    min_events: 1000
+    min_events_per_class: 100      # decision 17: smaller classes are reported as "insufficient", not averaged in
+    compare_to: val                # 0.696 [0.687, 0.705]
+    amber_floor: 0.687
+    red_floor: 0.596               # 10 points below val (Day 7: a 10% new topic cost 12 points)
+    amber_in_a_row_for_red: 2
+
+window_rule:
+  red:
+    top_features: []
+    min_red_inputs: 1
+    red_layers: [score, label]
+    contracts: true
+  amber: "any alerting signal amber"
+  monitor_only_shown: true
+
+actions:
+  amber: {who: "ticket-ml on duty", what: "read the weekly report within 2 working days", automatic: none, cooldown_days: 7}
+  red: {who: "ticket-ml on duty + support-ops lead", what: "within 1 working day: new topic? template change? decide relabel / retrain / accept", automatic: none, cooldown_days: 3}
+  contract_fail: {who: "ticket-ml on duty", what: "fix the input format", automatic: "send all tickets to the human review queue until the contract passes (reversible, pre-approved)", cooldown_days: 0}
+  workload_red: {who: "support-ops lead", what: "add reviewers within 1 working day", automatic: none, cooldown_days: 7}

@@ -396,3 +396,169 @@ def run_detectors(win, name, ctx):
     out["expected_precision"] = pi * TPR / (pi * TPR + (1 - pi) * FPR)
     out["roc_auc"] = roc_auc_score(y, scores)
     return out
+
+
+# ---------- Day 9: one threshold rule for every signal (reads one entry of a monitoring spec) ----------
+
+def thresholds_for(sig, n, n_ref):
+    """amber, red for one signal at window size n. `sig` is one signal entry from the spec.
+
+    amber = max(luck(n), block, materiality)
+    red   = max(2 * luck(n), block_red, materiality_red)
+
+    luck(n) = c * (bins - 1) * (1/n_ref + 1/n): the noise floor, bigger for small windows.
+    For direction 'low' (a similarity such as top-100 overlap: LOW is bad) there is no luck part,
+    and the most lenient line is the LOWEST one, so min() replaces max().
+    """
+    direction = sig.get("direction", "high")
+    parts_amber = []
+    parts_red = []
+
+    # 1. Luck: the noise floor at this window size
+    #    PSI grows like (1/n_ref + 1/n); JS is a distance (a square root), so it grows like the square root
+    if sig.get("luck"):
+        noise = (sig["luck"]["bins"] - 1) * (1 / n_ref + 1 / n)
+        if sig["luck"].get("form", "psi") == "js":
+            noise = np.sqrt(noise)
+        luck = sig["luck"]["c"] * noise
+        parts_amber.append(luck)
+        parts_red.append(2 * luck)
+
+    # 1b. Luck for signals without a formula: the stored q99 of their null
+    if sig.get("luck_q99") is not None:
+        parts_amber.append(sig["luck_q99"])
+        parts_red.append(2 * sig["luck_q99"])
+
+    # 2. Block: how far a normal month (or week) moves
+    if sig.get("block") is not None:
+        parts_amber.append(sig["block"])
+        if sig.get("block_red") is not None:
+            parts_red.append(sig["block_red"])
+        elif direction == "high":
+            parts_red.append(2 * sig["block"])
+
+    # 3. Materiality: the smallest drift that changes the model's decisions
+    if sig.get("materiality") is not None:
+        parts_amber.append(sig["materiality"])
+        if sig.get("materiality_red") is not None:
+            parts_red.append(sig["materiality_red"])
+        elif direction == "high":
+            parts_red.append(2 * sig["materiality"])
+
+    # 4. A signal with no threshold source can't be judged: fail loudly
+    if not parts_amber or not parts_red:
+        raise ValueError(f"{sig.get('name')}: needs at least one of luck / block / materiality (and a red line)")
+
+    # 5. The most lenient line wins (fewest false alarms)
+    if direction == "high":
+        return max(parts_amber), max(parts_red)
+    if direction == "low":
+        return min(parts_amber), min(parts_red)
+    raise ValueError(f"{sig.get('name')}: direction must be 'high' or 'low', got {direction!r}")
+
+
+def level(value, amber, red, direction="high"):
+    """green / amber / red for one value. direction='low' for similarities like top-100 overlap: low is bad."""
+    if value is None or np.isnan(value):
+        return "insufficient data"
+    if direction == "high":
+        if value >= red:
+            return "red"
+        if value >= amber:
+            return "amber"
+        return "green"
+    if direction == "low":
+        if value <= red:
+            return "red"
+        if value <= amber:
+            return "amber"
+        return "green"
+    raise ValueError(f"direction must be 'high' or 'low', got {direction!r}")
+
+
+def seasonal_downgrade(lvl, value_vs_same_period_last_year, sig):
+    """If this window looks like the same period last year, red -> amber with reason 'seasonal'.
+
+    value_vs_same_period_last_year = the same drift score, computed between this window and the same period
+    last year (fraud: the same month in the reference; recsys: the same week number in 2019).
+    Thresholds don't change per month; only the interpretation does. Never goes to green: it is still shown.
+    Returns (level, reason); reason is None when nothing changed.
+    """
+    explainer = sig.get("seasonal_explainer")
+    if not explainer:
+        return lvl, None
+    if lvl != "red" or value_vs_same_period_last_year is None:
+        return lvl, None
+    if value_vs_same_period_last_year < explainer["max_vs_last_year"]:
+        return "amber", "seasonal"
+    return lvl, None
+
+
+def label_level(value, ci_high, amber_floor, red_floor):
+    """Level for a label metric where LOW is bad (recall, macro-F1, precision).
+
+    amber: the whole confidence interval sits below amber_floor (e.g. below val's interval)
+    red:   the point value is at or below red_floor (a drop big enough to matter)
+    """
+    if value is None or np.isnan(value):
+        return "insufficient data"
+    if value <= red_floor:
+        return "red"
+    if ci_high < amber_floor:
+        return "amber"
+    return "green"
+
+
+# ---------- Day 9: read a monitoring spec and refuse a broken one ----------
+
+SPEC_REQUIRED = {"name", "layer", "kind", "direction", "alert"}
+SPEC_LAYERS = {"input", "score", "workload", "label"}
+
+
+def load_spec(path, model_features=None):
+    """Read a monitoring spec (YAML) and stop with a clear message if anything is missing.
+
+    model_features: the features the model uses; each one must appear as a signal.
+    """
+    import yaml
+
+    with open(path, encoding="utf-8") as f:
+        spec = yaml.safe_load(f)
+
+    # 1. The top-level blocks every spec needs
+    for block in ["service", "windows", "baselines", "signals", "window_rule", "actions"]:
+        if block not in spec:
+            raise ValueError(f"{path}: missing block '{block}'")
+
+    for sig in spec["signals"]:
+        name = sig.get("name")
+
+        # 2. Every signal has the five basic fields, with allowed values
+        missing = SPEC_REQUIRED - sig.keys()
+        if missing:
+            raise ValueError(f"{name}: missing {sorted(missing)}")
+        if sig["direction"] not in {"high", "low"}:
+            raise ValueError(f"{name}: direction must be high or low")
+        if sig["layer"] not in SPEC_LAYERS:
+            raise ValueError(f"{name}: layer must be one of {sorted(SPEC_LAYERS)}")
+
+        # 3. A signal that can alert needs something to compare against
+        if sig["alert"] and sig["kind"] != "metric_ci":
+            sources = [sig.get("luck"), sig.get("luck_q99"), sig.get("block"), sig.get("materiality")]
+            if all(s is None for s in sources):
+                raise ValueError(f"{name}: alerting signal needs luck, block or materiality")
+
+        # 4. A label signal must say how long labels take and how many it needs
+        if sig["layer"] == "label":
+            for key in ["label_delay_days", "min_events"]:
+                if key not in sig:
+                    raise ValueError(f"{name}: label signal needs {key}")
+
+    # 5. Every model feature is watched (monitor-only is fine, missing is not)
+    if model_features is not None:
+        names = {sig["name"] for sig in spec["signals"]}
+        not_watched = set(model_features) - names
+        if not_watched:
+            raise ValueError(f"model features missing from the spec: {sorted(not_watched)}")
+
+    return spec

@@ -18,3 +18,7 @@ tokenizers==0.23.3
 implicit==0.7.3
 # The recommender's own code (setup.py makes `import recsys` work). Reused, never rewritten.
 -e "../Recommendation System"
+# Day 9: Evidently, for the comparison and human-readable HTML reports (API changed in 2025: pin it)
+evidently==0.7.23
+pyyaml==6.0.4
+packaging==26.4

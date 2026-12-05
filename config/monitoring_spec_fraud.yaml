@@ -1,0 +1,174 @@
+# Monitoring spec: fraud model. Phase 2 code reads this file; nothing outside it is monitored.
+# Every number says where it came from (day + evidence). Notebook: notebooks/09_spec.ipynb.
+service: fraud
+version: 1
+owner: "fraud-ml (Shadow)"
+model:
+  repo: suvignan/Fraud-Detection
+  artifact: models/model.json
+  threshold_param: params.yaml#evaluation.cutoff        # 0.90 = analyst capacity (~1,500 alerts per 3 months)
+
+windows:
+  cadence: weekly                  # how often the job runs
+  length_days: 28                  # rolling window it looks at
+  min_rows: 20000                  # below -> "insufficient data", never green (June 2020 partial had 30k)
+  min_frauds_for_performance: 250  # Day 1: about +-5 points on recall
+
+baselines:
+  inputs:
+    name: reference
+    desc: "train split 2019-01-01..2020-03-20"
+    rows: 1070966
+  scores_and_performance:
+    name: val
+    desc: "2020-03-21..2020-06-21"
+    rows: 225709
+  seasonal:
+    name: same_month_in_reference  # Day 9: Dec 2020 vs Dec 2019 txn_count_24h PSI = 0.0005
+  month_block_excluded:            # never used as "normal months"
+    2019-01: "data start-up: every card new"
+    2019-02: "data start-up"
+    2020-03: "partial (20 of 31 days)"
+
+data_contracts:                    # checked BEFORE any drift maths; failure = red + stop
+  - {field: category, rule: in_set, values_from: "Fraud Detection/models/feature_spec.json"}  # Day 6 E: renamed category
+  - {field: amt, rule: range, min: 0, max: 57898}       # 2 x max train amt (guardrails.json 28,948.9)
+  - {field: amt, rule: share_above, threshold: 1491.65, max_share: 0.0025}
+    # threshold = reference q0.999 of amt; reference months 0.0008-0.0011, 2020 months 0.0010-0.0012
+
+signals:
+  # ---------- inputs: luck(n) = c * (bins-1) * (1/n_ref + 1/n), c from the Day 4 random-row null (Day 9)
+  - name: amt
+    layer: input
+    kind: psi
+    direction: high
+    alert: true
+    luck: {c: 2.28, bins: 10}
+    block: 0.00024                 # Day 4 month-block max (2020-02)
+    materiality: 0.0149            # Day 5: x1.10 is the first shift that changes decisions
+    seasonal_explainer: null
+  - name: category
+    layer: input
+    kind: js
+    direction: high
+    alert: true
+    luck: {c: 0.62, bins: 14, form: js}  # Day 9: JS luck = c * sqrt(...), c 0.59-0.66 over sizes
+    block: 0.0075                  # Day 4 month-block max
+    seasonal_explainer: null
+  - name: hour
+    layer: input
+    kind: psi
+    direction: high
+    alert: true
+    luck: {c: 2.36, bins: 10}
+    block: 0.00028                 # Day 4 month-block max (2019-10)
+    materiality: 0.0017            # Day 5: +1h on 50% of rows
+    seasonal_explainer: null
+  - name: secs_since_last
+    layer: input
+    kind: psi
+    direction: high
+    alert: true
+    luck: {c: 2.47, bins: 10}
+    block: 0.09572                 # month-block max WITHOUT December (2020-01); Dec 2019 was 0.283
+    block_red: 0.1914
+    seasonal_explainer: {compare_to: same_month_in_reference, max_vs_last_year: 0.09572}
+  - name: txn_count_24h
+    layer: input
+    kind: psi
+    direction: high
+    alert: true
+    luck: {c: 2.03, bins: 10}
+    block: 0.2852                  # month-block max WITHOUT December (2020-01); Dec 2019 was 0.845
+    block_red: 0.5704
+    seasonal_explainer: {compare_to: same_month_in_reference, max_vs_last_year: 0.2852}
+  - name: amt_ratio
+    layer: input
+    kind: psi
+    direction: high
+    alert: true
+    luck: {c: 2.59, bins: 10}
+    block: 0.00294                 # Day 4 month-block max (2019-12: no December effect worth excluding)
+    seasonal_explainer: null
+  - name: age
+    layer: input
+    kind: psi
+    direction: high
+    alert: false                   # decision 3: closed customer base ageing; tiny (PSI 0.008), 6th by gain
+    luck: {c: 2.50, bins: 10}
+    block: 0.0027
+  - name: card_avg_amt_before
+    layer: input
+    kind: psi
+    direction: high
+    alert: false                   # decision 1: matures by construction; amt_ratio carries the signal
+    luck: {c: 2.57, bins: 10}
+    block: 0.0764
+  - name: is_first_txn
+    layer: input
+    kind: js
+    direction: high
+    alert: false                   # decision 2: gain 0, the model never splits on it
+    luck: {c: 1.06, bins: 2, form: js}
+    block: 0.0222
+
+  # ---------- score
+  - name: score_psi_tail           # Day 6 A: whole-distribution PSI missed a precision drop
+    layer: score
+    kind: psi
+    direction: high
+    alert: true
+    bins: "val deciles + [0.95, 0.99, 0.995, 0.999] + cutoff 0.90 (15 bins)"
+    luck: {c: 1.91, bins: 15}      # Day 9: val random-row null, c 1.89-2.15 at 30k-140k rows
+    block: 0.0023                  # reference months vs rest, December excluded (2019-06); Dec 2019 = 0.0086
+    seasonal_explainer: {compare_to: same_month_in_reference, max_vs_last_year: 0.0023}
+    prior_explainer: {needs_green: [recall, precision_vs_expected]}
+      # Day 5: December = prior drift with a healthy model. Once labels mature, red -> amber "prior"
+
+  # ---------- workload (never a retrain trigger)
+  - name: alert_rate_change
+    layer: workload
+    kind: rate_change
+    direction: high
+    alert: false                   # decision 6: routes to fraud ops, not to the model owner
+    baseline: 0.00641              # val alert rate at cutoff 0.90
+    judge_with: fraud_rate         # val alerts per fraud = 1.15; Dec 2020 = 1.42
+    block: 0.25                    # +25% alerts = analyst capacity warning
+    block_red: 0.50
+
+  # ---------- labels (60 days late)
+  - name: recall
+    layer: label
+    kind: metric_ci
+    direction: low
+    alert: true
+    label_delay_days: 60
+    min_events: 250
+    compare_to: val                # 0.904 [0.886, 0.921]
+    amber_floor: 0.886             # window CI entirely below val's CI
+    red_floor: 0.804               # 10 points below val: a drop worth acting on
+    amber_in_a_row_for_red: 2      # one month's miss can be bad luck; two is a trend
+  - name: precision_vs_expected    # Day 5: prior drift vs concept drift
+    layer: label
+    kind: metric_ci
+    direction: low
+    alert: true
+    label_delay_days: 60
+    min_events: 250
+    compare_to: "expected = pi*TPR / (pi*TPR + (1-pi)*FPR), TPR/FPR from val"
+    amber_floor: expected          # precision CI entirely below what the fraud rate predicts
+    red_floor: "expected - 0.15"   # Day 6 D concept drift: 0.445 vs 0.777 expected
+
+window_rule:
+  red:
+    top_features: [amt, category, hour]   # top-3 by gain (Day 4): any of them red
+    min_red_inputs: 2                     # or 2+ alerting inputs red
+    red_layers: [score, label]            # or any alerting score/label signal red (after explainers)
+    contracts: true                       # or any data contract fails
+  amber: "any alerting signal amber"
+  monitor_only_shown: true                # alert: false signals are in the report, never in the level
+
+actions:
+  amber: {who: "fraud-ml on duty", what: "read the weekly report within 2 working days; note the reason", automatic: none, cooldown_days: 7}
+  red: {who: "fraud-ml on duty + fraud-ops lead", what: "investigate within 1 working day: contracts, then which layer; decide hotfix / retrain / accept", automatic: "none on the model; a contract failure stops the job and keeps last week's report", cooldown_days: 3}
+  workload_red: {who: "fraud-ops lead", what: "re-plan analyst capacity within 1 working day; if alerts fall by half, consider a lower cutoff (opportunity)", automatic: none, cooldown_days: 7}
