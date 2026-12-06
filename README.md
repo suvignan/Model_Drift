@@ -1,6 +1,33 @@
 # Model Drift
 
-Drift monitoring for the [Fraud-Detection](https://github.com/suvignan/Fraud-Detection) champion model (XGBoost, Sparkov data).
+[![CI](https://github.com/suvignan/Model_Drift/actions/workflows/ci.yml/badge.svg)](https://github.com/suvignan/Model_Drift/actions/workflows/ci.yml)
+
+Drift monitoring for three production models: a fraud model (XGBoost), a support-ticket router and a recommender.
+
+## The package: `src/drift`
+
+```
+src/drift/metrics/      PSI, JS, KS, luck formula, one threshold rule, label metrics   (no service names)
+src/drift/profiles/     reference profiles: bin edges + counts, saved as small JSON files
+src/drift/spec/         load_spec: reads config/monitoring_spec_<service>.yaml, refuses a broken one
+src/drift/adapters/     one adapter per service: load_window, load_labels, profiles, custom_signal
+src/drift/components/   evaluate_window(adapter, spec, start, end): one result per signal
+profiles/               the JSON profiles the job reads (KB, committed)
+scripts/                compare_with_notebooks.py (parity), build_profiles.py, recsys_seasonal.py
+```
+
+```bash
+pip install -r requirements-dev.txt     # notebooks + scripts (job, report, tests, the 3 service repos)
+pytest -q                               # fixtures only: seconds, no real data, no network
+python scripts/compare_with_notebooks.py   # local parity against the notebooks' saved results
+```
+
+Requirements are split by image: `requirements-job.txt` (weekly job), `requirements-report.txt` (+ Evidently),
+`requirements-serve.txt` (dashboard), `requirements-dev.txt` (everything), `requirements-dev-ci.txt` (CI).
+
+**Known behaviour, fraud score in December:** December 2020 vs December 2019 is 0.0025, just above the 0.0023
+"looks like last year" line, so the score shows **red until labels mature** (60 days). Then recall and precision
+are healthy and the prior-drift check turns it **amber, prior drift**.
 
 ## Layout: one folder per service
 
@@ -19,7 +46,7 @@ This project depends on the fraud repo in three ways:
 - it reads the fraud repo's **raw CSVs**
 - it checks its windows against the fraud repo's **train/val split files**
 
-So both repos must sit **side by side**, and the fraud repo's folder must be named exactly `Fraud Detection`, because `requirements.txt` installs it from `../Fraud Detection`.
+So both repos must sit **side by side**, and the fraud repo's folder must be named exactly `Fraud Detection`, because `requirements-dev.txt` installs it from `../Fraud Detection`.
 
 ```
 Production Grade Projects/
@@ -49,7 +76,7 @@ Use **Python 3.13.5**, the same as the fraud project, so the saved model loads.
 git clone <this repo> "Model Drift"
 cd "Model Drift"
 python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt      # Windows (Linux/macOS: .venv/bin/python)
+.venv/Scripts/python -m pip install -r requirements-dev.txt  # Windows (Linux/macOS: .venv/bin/python)
 ```
 
 ### 3. Raw data for this project

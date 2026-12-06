@@ -1,0 +1,8 @@
+{
+ "service": "fraud",
+ "baseline": "same_month_in_reference",
+ "source": {
+  "rows": 0
+ },
+ "features": {}
+}

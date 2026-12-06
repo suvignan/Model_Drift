@@ -1,0 +1,14 @@
+# Small valid spec for the fixture purchases
+service: recsys
+windows: {cadence: weekly, min_rows: 100}
+baselines: {label_free: {name: training_week_of_served_table, profile: recsys_week_profile.json}}
+signals:
+  - {name: pop_js, layer: input, kind: js, direction: high, alert: true, block: 0.2056, block_red: 0.2301}
+  - {name: top100_overlap, layer: input, kind: overlap, direction: low, alert: true, block: 0.310, block_red: 0.285}
+  - {name: dead_pop30, layer: input, kind: share, direction: high, alert: true, block: 0.0333, block_red: 0.0667}
+  - {name: lift_over_popularity, layer: label, kind: ratio, direction: low, alert: true, label_delay_days: 7,
+     min_events: 20000, block: 2.0, block_red: 1.5, amber_in_a_row_for_red: 2}
+window_rule:
+  red: {top_features: [], min_red_inputs: 1, red_layers: [label]}
+  amber: "any alerting signal amber"
+actions: {amber: {who: on duty}, red: {who: on duty}}

@@ -116,7 +116,9 @@ signals:
     alert: true
     label_delay_days: 14           # assumption: the final team is known once the ticket is resolved; confirm on Day 11
     min_events: 1000
-    min_events_per_class: 100      # decision 17: smaller classes are reported as "insufficient", not averaged in
+    pooling:                       # decision 17 (revised Day 10): every class counts, none is dropped
+      min_labels_per_class: 100    # a small class is scored over the shortest window ending now with >= 100 labels
+      max_months: 6                # e.g. Debt or credit management: 84 in May -> Apr-May, 179 labels, F1 0.10 (val 0.28)
     compare_to: val                # 0.696 [0.687, 0.705]
     amber_floor: 0.687
     red_floor: 0.596               # 10 points below val (Day 7: a 10% new topic cost 12 points)

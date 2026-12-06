@@ -1,0 +1,5 @@
+# The Day 15 dashboard: reads results from Neon, renders pages. No pandas, no drift maths.
+fastapi==0.165.2
+uvicorn==0.55.0
+psycopg[binary]==3.3.9
+jinja2==3.1.6

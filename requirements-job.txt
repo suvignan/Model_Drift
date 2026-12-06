@@ -1,0 +1,7 @@
+# The weekly drift job: reads logs + JSON profiles, computes distances, writes results. No model libraries.
+numpy==2.5.3
+pandas==3.0.6
+scipy==1.18.1            # jensenshannon, chi2_contingency
+pyarrow==25.0.1          # ParquetSource (until Day 11 moves the job to Neon)
+pyyaml==6.0.4            # monitoring specs
+psycopg[binary]==3.3.9   # Neon (Postgres); the binary wheel ships libpq, no compiler in the image

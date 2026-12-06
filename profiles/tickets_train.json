@@ -1,0 +1,43 @@
+{
+ "service": "tickets",
+ "baseline": "train",
+ "created": "2026-12-06",
+ "source": {
+  "repo": "Support-Ticket-Routing",
+  "commit": "7ba03f3",
+  "rows": 367414,
+  "period": "2023-01..2024-12"
+ },
+ "features": {
+  "team_mix_pred": {
+   "kind": "categorical",
+   "categories": [
+    "Checking or savings account",
+    "Credit card",
+    "Credit reporting or other personal consumer reports",
+    "Debt collection",
+    "Debt or credit management",
+    "Money transfer, virtual currency, or money service",
+    "Mortgage",
+    "Payday loan, title loan, personal loan, or advance loan",
+    "Prepaid card",
+    "Student loan",
+    "Vehicle loan or lease"
+   ],
+   "counts": [
+    24182,
+    22479,
+    261505,
+    28299,
+    196,
+    6162,
+    9762,
+    2562,
+    2046,
+    5350,
+    4871
+   ],
+   "other_count": 0
+  }
+ }
+}

@@ -1,0 +1,27 @@
+{
+ "service": "tickets",
+ "baseline": "train",
+ "source": {
+  "rows": 300
+ },
+ "features": {
+  "team_mix_pred": {
+   "kind": "categorical",
+   "categories": [
+    "Credit card",
+    "Credit reporting",
+    "Debt collection",
+    "Mortgage",
+    "Student loan"
+   ],
+   "counts": [
+    51,
+    134,
+    54,
+    36,
+    25
+   ],
+   "other_count": 0
+  }
+ }
+}

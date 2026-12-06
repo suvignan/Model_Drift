@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13.5"      # the same as the notebooks
+          cache: pip
+      - name: Install (job deps + pytest only)
+        run: pip install -r requirements-job.txt -r requirements-dev-ci.txt
+      - name: Tests (fixtures only, no network)
+        run: pytest -q

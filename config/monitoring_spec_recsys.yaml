@@ -22,7 +22,7 @@ baselines:
   performance:
     name: fresh_popularity         # last-week popularity on the SAME customers, SAME week
   seasonal:
-    name: same_week_2019           # open item: 2019 summer weeks not computed yet (Day 10)
+    name: same_week_last_year      # Day 10: weekly signals 2018-09-26..2019-09-24 (weekly_null_2018_19_day10.parquet)
 
 components:                        # Day 8: each part has its own cadence and failure severity
   lists: {cadence: weekly, on_failure: page}
@@ -46,6 +46,9 @@ signals:
     alert: true
     block: 0.2056                  # q95 of 51 weeks
     block_red: 0.2301              # q99
+    seasonal_explainer: {compare_to: same_week_last_year, last_year_beyond: 0.1646}
+      # Day 10: red -> amber if the same week a year earlier was in ITS year's top 5% (q95 of 2018-19 = 0.1646).
+      # 2018-19 unusual weeks: Black Friday 2018-11-28, pre-Christmas 12-19, summer sale 2019-06-19 / 06-26.
   - name: top100_overlap
     layer: input
     kind: overlap
@@ -53,6 +56,8 @@ signals:
     alert: true
     block: 0.310                   # q05
     block_red: 0.285               # q01
+    seasonal_explainer: {compare_to: same_week_last_year, last_year_beyond: 0.37}
+      # Day 10: q05 of 2018-19. Summer sale 2020-06-17 overlap 0.27; same week 2019-06-19 0.32 (2018-19 minimum)
   - name: dead_pop30
     layer: input
     kind: share

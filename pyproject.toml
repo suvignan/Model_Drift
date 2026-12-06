@@ -1,0 +1,18 @@
+# Makes src/drift installable with: pip install -e .
+# Dependencies live in the requirements-*.txt files (one per image).
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "drift"
+version = "0.1.0"
+description = "Drift monitoring for the fraud, ticket-routing and recommender models"
+requires-python = ">=3.10"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

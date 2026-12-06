@@ -1,0 +1,16 @@
+# Small valid spec for the fixture ticket log
+service: tickets
+windows: {cadence: monthly, min_rows: 100}
+baselines: {drift: {name: rolling_recent, months: 2}}
+data_contracts:
+  - {field: narrative, rule: contains_share, pattern: "XXXX", min_share: 0.25}
+signals:
+  - {name: team_mix_pred, layer: score, kind: js, direction: high, alert: true, block: 0.0607}
+  - {name: conf, layer: score, kind: psi, direction: high, alert: true, block: 0.0398}
+  - {name: review_rate_change, layer: workload, kind: rate_change, direction: high, alert: false, block: 0.25}
+  - {name: macro_f1, layer: label, kind: metric_ci, direction: low, alert: true, label_delay_days: 14, min_events: 100,
+     pooling: {min_labels_per_class: 30, max_months: 3}, amber_floor: 0.5, red_floor: 0.3}
+window_rule:
+  red: {top_features: [], min_red_inputs: 1, red_layers: [score, label]}
+  amber: "any alerting signal amber"
+actions: {amber: {who: on duty}, red: {who: on duty}}

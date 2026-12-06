@@ -1,0 +1,3 @@
+# CI only: the tests run on fixtures, so no notebooks, no Evidently, no service repos
+-e .
+pytest==9.2.0

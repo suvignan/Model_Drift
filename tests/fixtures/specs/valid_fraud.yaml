@@ -1,0 +1,20 @@
+# Small valid spec for the fixture data (tests/fixtures/fraud, profiles in tests/fixtures/profiles)
+service: fraud
+windows: {cadence: monthly, min_rows: 500}
+baselines: {inputs: {name: reference, profile: fraud_reference.json}, scores: {name: val, profile: fraud_val_scores.json}}
+data_contracts:
+  - {field: category, rule: in_set}
+  - {field: amt, rule: range, min: 0, max: 100000}
+signals:
+  - {name: amt, layer: input, kind: psi, direction: high, alert: true, luck: {c: 2.28, bins: 10}}
+  - {name: category, layer: input, kind: js, direction: high, alert: true, luck: {c: 0.62, bins: 14, form: js}}
+  - {name: hour, layer: input, kind: psi, direction: high, alert: true, luck: {c: 2.36, bins: 10}}
+  - {name: age, layer: input, kind: psi, direction: high, alert: false, luck: {c: 2.50, bins: 10}}
+  - {name: score_psi_tail, layer: score, kind: psi, direction: high, alert: true, luck: {c: 1.91, bins: 11}}
+  - {name: alert_rate_change, layer: workload, kind: rate_change, direction: high, alert: false, baseline: 0.01, block: 0.25}
+  - {name: recall, layer: label, kind: metric_ci, direction: low, alert: true, label_delay_days: 60, min_events: 250,
+     amber_floor: 0.886, red_floor: 0.804}
+window_rule:
+  red: {top_features: [amt, category, hour], min_red_inputs: 2, red_layers: [score, label]}
+  amber: "any alerting signal amber"
+actions: {amber: {who: on duty}, red: {who: on duty}}

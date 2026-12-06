@@ -1,9 +1,8 @@
-# Same versions as ../Fraud Detection ("ml environment", Python 3.13.5) so the champion model loads on Day 5.
-pandas==3.0.6
-numpy==2.5.3
-scipy==1.18.1
+# Notebooks, scripts and tests: everything. Same versions as ../Fraud Detection (Python 3.13.5) so the champion model loads.
+-r requirements-report.txt
+-e .                  # this repo's package: import drift
+pytest==9.2.0
 matplotlib==3.11.2
-pyarrow==25.0.1
 scikit-learn==1.9.1
 xgboost==3.4.1        # fraud champion is XGBoost (models/model.json)
 ipykernel==7.4.0
@@ -18,7 +17,5 @@ tokenizers==0.23.3
 implicit==0.7.3
 # The recommender's own code (setup.py makes `import recsys` work). Reused, never rewritten.
 -e "../Recommendation System"
-# Day 9: Evidently, for the comparison and human-readable HTML reports (API changed in 2025: pin it)
-evidently==0.7.23
-pyyaml==6.0.4
+# Day 9: Evidently comes in through requirements-report.txt
 packaging==26.4
