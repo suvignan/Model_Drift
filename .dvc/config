@@ -2,4 +2,4 @@
     remote = origin
 ['remote "origin"']
     url = s3://dvc
-    endpointurl = https://dagshub.com/srisuvignan/<REPO>.s3
+    endpointurl = https://dagshub.com/srisuvignan/Model_drift.s3
