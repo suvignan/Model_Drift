@@ -1,6 +1,6 @@
 """Build the reference profiles the drift job reads (profiles/*.json), and prove they score exactly like the raw data.
 
-    python scripts/build_profiles.py
+    python scripts/profiles/build_profiles.py
 """
 import subprocess
 from datetime import date
@@ -15,7 +15,7 @@ from drift.metrics.psi import psi, score_from_counts
 from drift.profiles.profile import (bin_counts_categorical, bin_counts_numeric, load_profile, make_profile,
                                     save_profile, window_counts)
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data/processed"
 OUT = ROOT / "profiles"
 TODAY = date.today().isoformat()
@@ -150,53 +150,12 @@ print(f"fraud_seasonal: {len(pairs)} values (3 signals x 7 months), max |profile
 assert gap <= TOL
 
 
-# ---------- tickets: the 2 previous months (alerting) and train (monitor-only) ----------
+# ---------- tickets: train (the monitor-only "how far from training" line) ----------
 preds = pd.read_parquet(PROC / "tickets/router_preds_day9.parquet")
 TICKET_MONTHS = sorted(preds["month"].unique())
 LIVE_MONTHS = [m for m in TICKET_MONTHS if m >= "2025-01"]
-REVIEW_THRESH = 0.6
 TICKETS_REPO = ROOT.parent / "Support Ticket Routing"
-
-
-def tickets_profile(months):
-    ref = preds[preds["month"].isin(months)]
-    return {
-        "service": "tickets", "baseline": "recent_2_months", "created": TODAY,
-        "source": {"repo": "Support-Ticket-Routing", "commit": commit_of(TICKETS_REPO),
-                   "rows": len(ref), "period": f"{months[0]}..{months[-1]}"},
-        "review_thresh": REVIEW_THRESH,
-        "review_rate": float((ref["conf"] < REVIEW_THRESH).mean()),
-        "features": {
-            "team_mix_pred": make_profile(ref["pred"], "js"),
-            "conf": make_profile(ref["conf"], "psi"),
-            "text_len": make_profile(ref["text_len"], "psi"),
-        },
-    }
-
-
-# Parity: rebuild the rolling profile for every live month, through a JSON round trip
-check_file = OUT / "_check.json"
-pairs = []
-for m in LIVE_MONTHS:
-    i = TICKET_MONTHS.index(m)
-    save_profile(tickets_profile(TICKET_MONTHS[i - 2:i]), check_file)
-    prof = load_profile(check_file)
-    ref = preds[preds["month"].isin(TICKET_MONTHS[i - 2:i])]
-    cur = preds[preds["month"] == m]
-    f = prof["features"]
-    pairs.append((score_from_counts(f["team_mix_pred"]["counts"], window_counts(cur["pred"], f["team_mix_pred"]), "js"),
-                  js_drift(ref["pred"], cur["pred"])))
-    for col in ["conf", "text_len"]:
-        pairs.append((score_from_counts(f[col]["counts"], window_counts(cur[col], f[col]), "psi"),
-                      psi(ref[col], cur[col])[0]))
-    review_now = (cur["conf"] < REVIEW_THRESH).mean()
-    pairs.append((review_now / prof["review_rate"] - 1, review_now / (ref["conf"] < REVIEW_THRESH).mean() - 1))
-check_file.unlink()
-gap = worst_gap(pairs)
-print(f"tickets_recent: {len(pairs)} values (4 signals x {len(LIVE_MONTHS)} months), max |profile - raw| = {gap:.1e}")
-assert gap <= TOL
-
-save_profile(tickets_profile(TICKET_MONTHS[-2:]), OUT / "tickets_recent.json")   # the reference for the next month
+# The rolling 2-month reference is NOT a file: the tickets adapter rebuilds it from the log for every window.
 
 train = preds[preds["month"] < "2025-01"]
 tickets_train = {

@@ -12,6 +12,13 @@ windows:
   cadence: weekly
   length_days: 28
   min_rows: 5000                   # train months had 9k-27k tickets; below 5k the mix is too noisy
+  traffic: live
+  retention_weeks: 8               # Day 11: labels arrive in 14 d + one 28-day window = 6 w, +2 margin. macro-F1
+                                   # pooling needs up to 6 months of LABELS, kept as per-class confusion counts, not rows
+
+labels:
+  delay_days: 14                   # ASSUMPTION (no ticket system yet): the final team is known once resolved
+  arrival_column: label_arrived_at
 
 baselines:
   drift:
@@ -27,8 +34,9 @@ baselines:
 
 data_contracts:
   - {field: narrative, rule: not_empty_share, min_share: 0.99}
-  - {field: narrative, rule: max_chars, max: 35000}      # router params.yaml serving.max_chars
-  - {field: narrative, rule: contains_share, pattern: "XXXX", min_share: 0.25}
+  - {field: n_chars, column: text_len, rule: max, max: 35000}     # logged len(raw text); router serving.max_chars
+  - {field: raw_has_xxxx, column: has_xxxx, rule: contains_share, pattern: "XXXX", min_share: 0.25}
+    # Day 11: both are logged by the router (text_len = n_chars, raw_has_xxxx on the RAW text) since this day
     # Day 7 review: CFPB redaction marker. Train months 0.82-0.87, 2025 months 0.47-0.60 (new letter templates,
     # a real change). A redaction-format change (e.g. "[REDACTED]") drops it to ~0 at once.
 
@@ -82,7 +90,7 @@ signals:
     layer: input
     kind: psi
     source: request_metrics
-    active: false
+    active: true                   # Day 11: logged by the router (src/request_metrics.py)
     direction: high
     alert: true
     block: 0.0060                  # Day 7 month-block vs train; recalibrate vs the rolling reference on Day 11
@@ -90,7 +98,7 @@ signals:
     layer: input
     kind: psi
     source: request_metrics
-    active: false
+    active: true                   # Day 11: logged by the router (src/request_metrics.py)
     direction: high
     alert: true
     block: 0.0177                  # Day 7 redaction_share month-block; exact count replaces startswith('redacted')
@@ -98,7 +106,7 @@ signals:
     layer: score
     kind: psi
     source: request_metrics
-    active: false
+    active: true                   # Day 11: logged by the router (src/request_metrics.py)
     direction: high
     alert: false                   # no null yet; calibrate on Day 11 before it can alert
   - name: domain_classifier_auc
@@ -114,7 +122,6 @@ signals:
     kind: metric_ci
     direction: low
     alert: true
-    label_delay_days: 14           # assumption: the final team is known once the ticket is resolved; confirm on Day 11
     min_events: 1000
     pooling:                       # decision 17 (revised Day 10): every class counts, none is dropped
       min_labels_per_class: 100    # a small class is scored over the shortest window ending now with >= 100 labels

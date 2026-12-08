@@ -22,8 +22,8 @@ def test_save_load_round_trip(tmp_path):
 
 @pytest.mark.parametrize("feature, kind", [("amt", "psi"), ("secs_since_last", "psi"), ("category", "js")])
 def test_profile_score_equals_raw_score(tmp_path, feature, kind):
-    reference = pd.read_parquet(FIX / "fraud/current.parquet")
-    current = pd.read_parquet(FIX / "fraud_shift/current.parquet")
+    reference = pd.read_parquet(FIX / "fraud/predictions.parquet")
+    current = pd.read_parquet(FIX / "fraud_shift/predictions.parquet")
     save_profile({"features": {feature: make_profile(reference[feature], kind)}}, tmp_path / "p.json")
     p = load_profile(tmp_path / "p.json")["features"][feature]
 

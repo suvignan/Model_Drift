@@ -61,7 +61,7 @@ def test_new_service_plugs_in_without_changes():
         def load_window(self, start, end):
             return pd.DataFrame({"x": [1.0, 2.0, 3.0, 9.0] * 50})
 
-        def load_labels(self, start, end):
+        def load_labels(self, start, end, as_of=None):
             return None
 
         def profiles(self):

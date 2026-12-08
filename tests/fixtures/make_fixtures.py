@@ -40,12 +40,16 @@ def fake_transactions(n, month, seed):
     })
 
 
+LABEL_DELAY = pd.Timedelta(days=60)          # fraud labels arrive 60 days after the transaction
+
+
 def save_window(window, folder):
-    """The same two tables the real fraud log has: features, and the model's scores."""
+    """The adapter's two logical tables: predictions (inputs + score) and labels (with their arrival time)."""
     folder.mkdir(parents=True, exist_ok=True)
-    window.drop(columns=["score"]).to_parquet(folder / "current.parquet", index=False)
-    window[["trans_date_trans_time", "month", "is_fraud", "score"]].to_parquet(folder / "scores_current.parquet",
-                                                                              index=False)
+    window.drop(columns=["is_fraud"]).to_parquet(folder / "predictions.parquet", index=False)
+    labels = window[["trans_date_trans_time", "score", "is_fraud"]].copy()
+    labels["label_arrived_at"] = (labels["trans_date_trans_time"] + LABEL_DELAY).dt.tz_localize("UTC")
+    labels.to_parquet(folder / "labels.parquet", index=False)
 
 
 # ---------- fraud ----------
@@ -90,14 +94,16 @@ for month, n in [("2025-01", 150), ("2025-02", 150), ("2025-03", 200)]:
     rows.append(pd.DataFrame({"month": month, "label": label, "pred": pred, "conf": rng.beta(6, 2, n),
                               "text_len": rng.lognormal(5, 0.5, n).round(), "has_xxxx": rng.random(n) < 0.6}))
 tickets = pd.concat(rows, ignore_index=True)
-tickets["decision"] = np.where(tickets["conf"] >= 0.6, "auto", "review")
 (HERE / "tickets").mkdir(exist_ok=True)
-tickets.to_parquet(HERE / "tickets/router_preds_day9.parquet", index=False)
+tickets.drop(columns="label").to_parquet(HERE / "tickets/log.parquet", index=False)
+labels = tickets[["month", "label", "pred"]].copy()
+labels["label_arrived_at"] = (pd.to_datetime(labels["month"]) + pd.Timedelta(days=14)).dt.tz_localize("UTC")
+labels.to_parquet(HERE / "tickets/labels.parquet", index=False)
 train = tickets[tickets["month"] < "2025-03"]
 save_profile({"service": "tickets", "baseline": "train", "source": {"rows": len(train)},
               "features": {"team_mix_pred": make_profile(train["pred"], "js")}}, profiles / "tickets_train.json")
 
-# ---------- recsys: 4 weeks of purchases, the served lists, the weekly lift ----------
+# ---------- recsys: 4 weeks of purchases and the weekly lift ----------
 rng = np.random.default_rng(4)
 weeks = []
 for week in range(4):
@@ -120,9 +126,6 @@ save_profile({"service": "recsys", "baseline": "training_week_of_served_table", 
               "features": {"article_id": {"kind": "js", "cats": top, "counts": bin_counts_categorical(train_week, top)}}},
              profiles / "recsys_week_profile.json")
 
-customers = np.arange(1, 21)
-served = pd.DataFrame({"customer_join_idx": customers, "list": [[int(a) for a in top[:10]]] * len(customers)})
-served.to_parquet(HERE / "recsys/served_lists.parquet", index=False)
 pd.DataFrame({"first_day": [pd.Timestamp("2020-05-06") + pd.Timedelta(days=7 * w) for w in range(1, 4)],
               "buyers": [25000, 25000, 25000], "lift_frozen": [3.1, 1.9, 1.8]}).to_parquet(
     HERE / "recsys/frozen_week_scores_day8.parquet", index=False)

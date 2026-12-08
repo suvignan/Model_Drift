@@ -1,0 +1,9 @@
+# Broken on purpose: the label-arrival code uses 60 days, the signal says 30. Two copies that disagree.
+service: broken
+windows: {cadence: weekly}
+baselines: {inputs: {name: reference}}
+labels: {delay_days: 60, arrival_column: label_arrived_at}
+signals:
+  - {name: recall, layer: label, kind: metric_ci, direction: low, alert: true, label_delay_days: 30, min_events: 250}
+window_rule: {amber: "any alerting signal amber"}
+actions: {amber: {who: someone}}

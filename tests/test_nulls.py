@@ -10,7 +10,7 @@ from tests.conftest import FIX
 
 @pytest.fixture
 def amt():
-    return pd.read_parquet(FIX / "fraud/current.parquet")["amt"]       # 1,000 fixture rows
+    return pd.read_parquet(FIX / "fraud/predictions.parquet")["amt"]       # 1,000 fixture rows
 
 
 def test_random_row_null_mean_is_within_15_percent_of_the_formula(amt):

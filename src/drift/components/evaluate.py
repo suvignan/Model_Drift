@@ -26,11 +26,15 @@ def generic_value(sig, data, profiles):
     return score_from_counts(feature["counts"], counts, feature["kind"]), profile["source"]["rows"]
 
 
-def evaluate_window(adapter, spec, start, end, previous=None) -> list[dict]:
+def evaluate_window(adapter, spec, start, end, previous=None, as_of=None) -> list[dict]:
     """For every signal in spec: value, amber, red, level, reason. No service names in here.
 
     previous: {signal: level} of the window before (for 'amber 2 in a row'); None = first window.
+    as_of:    the moment the job runs (default: the window's end). Labels that arrived later are not used:
+              with a 60-day label delay, a job run on 1 March has no labels yet for February: 'insufficient data'.
     """
+    if as_of is None:
+        as_of = end
     window = adapter.load_window(start, end)
     profiles = adapter.profiles()
     labels = None
@@ -47,7 +51,7 @@ def evaluate_window(adapter, spec, start, end, previous=None) -> list[dict]:
         data = window
         if sig["layer"] == "label":
             if not labels_loaded:
-                labels = adapter.load_labels(start, end)
+                labels = adapter.load_labels(start, end, as_of)
                 labels_loaded = True
             data = labels
 

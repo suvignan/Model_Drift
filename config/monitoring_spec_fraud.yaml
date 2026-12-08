@@ -13,6 +13,14 @@ windows:
   length_days: 28                  # rolling window it looks at
   min_rows: 20000                  # below -> "insufficient data", never green (June 2020 partial had 30k)
   min_frauds_for_performance: 250  # Day 1: about +-5 points on recall
+  traffic: live                    # only real traffic; replay rows only when a job asks for them (Day 11)
+  retention_weeks: 14              # Day 11: raw rows are needed until labels arrive (60 d) + one window (28 d) = 13 w,
+                                   # +1 margin. After that the job keeps only bin counts per window (Day 10: every
+                                   # comparison is counts vs counts), so the raw rows can go.
+
+labels:                            # ONE source of truth: the label-arrival code and every label signal read this
+  delay_days: 60                   # chargebacks / investigations: the label is known about 60 days later
+  arrival_column: label_arrived_at
 
 baselines:
   inputs:
@@ -142,7 +150,6 @@ signals:
     kind: metric_ci
     direction: low
     alert: true
-    label_delay_days: 60
     min_events: 250
     compare_to: val                # 0.904 [0.886, 0.921]
     amber_floor: 0.886             # window CI entirely below val's CI
@@ -153,7 +160,6 @@ signals:
     kind: metric_ci
     direction: low
     alert: true
-    label_delay_days: 60
     min_events: 250
     compare_to: "expected = pi*TPR / (pi*TPR + (1-pi)*FPR), TPR/FPR from val"
     amber_floor: expected          # precision CI entirely below what the fraud rate predicts

@@ -3,7 +3,7 @@
 Same one-week-stale signals as Day 8 (week w vs week w-1), on the year 2018-09-26..2019-09-24, built with the
 recommender's own ingestion (same dedup, same week numbering). Week w here = week w of the Day 8 year - 52 weeks.
 
-    python scripts/recsys_seasonal.py
+    python scripts/profiles/recsys_seasonal.py
 """
 from dataclasses import replace
 from datetime import date
@@ -16,7 +16,7 @@ from recsys.components.list_builder import top_articles
 from recsys.entity.config_entity import get_ingestion_config
 from scipy.spatial.distance import jensenshannon
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 RAW = ROOT / "data/raw/recsys"
 PROC = ROOT / "data/processed/recsys"
 FILLER = 30

@@ -11,19 +11,38 @@ src/drift/metrics/      PSI, JS, KS, luck formula, one threshold rule, label met
 src/drift/profiles/     reference profiles: bin edges + counts, saved as small JSON files
 src/drift/spec/         load_spec: reads config/monitoring_spec_<service>.yaml, refuses a broken one
 src/drift/adapters/     one adapter per service: load_window, load_labels, profiles, custom_signal
-src/drift/components/   evaluate_window(adapter, spec, start, end): one result per signal
+src/drift/components/   evaluate_window(adapter, spec, start, end, as_of): one result per signal
+src/drift/db.py         the Neon tables as SQLAlchemy ORM classes; setup_database() makes Neon match them
 profiles/               the JSON profiles the job reads (KB, committed)
-scripts/                compare_with_notebooks.py (parity), build_profiles.py, recsys_seasonal.py
+scripts/setup/          setup_db.py (schema + read-only drift_job login), check_roles.py, storage_budget.py
+scripts/replay/         replay the history through the real APIs into Neon, and the simulated label feeds
+scripts/profiles/       build_profiles.py, recsys_seasonal.py
+scripts/checks/         compare_with_notebooks.py (parity), check_fraud_features.py, check_neon_vs_parquet.py
+app/                    (Day 15) the FastAPI dashboard
 ```
 
 ```bash
 pip install -r requirements-dev.txt     # notebooks + scripts (job, report, tests, the 3 service repos)
 pytest -q                               # fixtures only: seconds, no real data, no network
-python scripts/compare_with_notebooks.py   # local parity against the notebooks' saved results
+python scripts/checks/compare_with_notebooks.py   # local parity against the notebooks' saved results
 ```
 
 Requirements are split by image: `requirements-job.txt` (weekly job), `requirements-report.txt` (+ Evidently),
 `requirements-serve.txt` (dashboard), `requirements-dev.txt` (everything), `requirements-dev-ci.txt` (CI).
+
+## Monitoring data in Neon
+
+All three services log to one Neon database. The drift job reads it as `drift_job`, which can only SELECT the
+logs (`scripts/setup/check_roles.py` proves its INSERT / UPDATE / DELETE are refused) and write in schema `drift`.
+
+- **Live vs replay:** every log has `traffic` (`live` | `replay`). Jobs read `live` unless asked. A request can be
+  logged as a replay only when the server runs with `ALLOW_REPLAY=1`, which is never set in production.
+- **Point in time:** labels carry `label_arrived_at` (fraud 60 days, tickets 14, recsys 7: one number per spec,
+  `labels.delay_days`). `evaluate_window(..., as_of=)` only uses labels that had arrived by `as_of` (default: the
+  window's end), so the history never looks better than what the job could have known.
+- **History replayed through the real APIs:** 80 fraud cards (46,641 transactions, whole cards in time order),
+  15,000 tickets (Jan–May 2025), and the recommender's refreshed timeline for 20,000 customers.
+  `scripts/checks/check_neon_vs_parquet.py`: Neon and the notebook files give identical results.
 
 **Known behaviour, fraud score in December:** December 2020 vs December 2019 is 0.0025, just above the 0.0023
 "looks like last year" line, so the score shows **red until labels mature** (60 days). Then recall and precision

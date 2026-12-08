@@ -2,13 +2,42 @@
 from pathlib import Path
 
 import numpy as np
+from sqlalchemy import Integer, bindparam, cast, select
 
 from drift.adapters.base import register
+from drift.db import FraudPrediction
 from drift.metrics.performance import boot_ci
 from drift.metrics.psi import score_from_counts
 from drift.profiles.profile import bin_counts_numeric, load_profile, window_counts
 
 TIME = "trans_date_trans_time"
+FEATURES = ["amt", "category", "hour", "age", "secs_since_last", "is_first_txn", "card_avg_amt_before",
+            "amt_ratio", "txn_count_24h"]
+INTEGER_FEATURES = {"is_first_txn"}        # categorical: "0"/"1", so it must not come back as 0.0
+
+# The logical tables, and the ONLY queries NeonSource may run for them: ORM selects on the log class,
+# with the JSONB inputs unpacked into the same columns the notebook files have.
+
+
+def _feature(name):
+    value = FraudPrediction.features[name]
+    if name == "category":
+        return value.astext.label(name)
+    if name in INTEGER_FEATURES:
+        return cast(value.as_float(), Integer).label(name)
+    return value.as_float().label(name)
+
+
+_live_or_replay = FraudPrediction.traffic == bindparam("traffic")
+NEON_TABLES = {
+    "predictions": {"select": select(FraudPrediction.txn_time.label(TIME), *[_feature(f) for f in FEATURES],
+                                     FraudPrediction.score).where(_live_or_replay),
+                    "time": TIME},
+    "labels": {"select": select(FraudPrediction.txn_time.label(TIME), FraudPrediction.score,
+                                FraudPrediction.true_label.label("is_fraud"), FraudPrediction.label_arrived_at)
+                         .where(_live_or_replay, FraudPrediction.true_label.is_not(None)),
+               "time": TIME, "label_arrived": "label_arrived_at"},
+}
 
 
 def recall(y, alert):
@@ -30,15 +59,11 @@ class FraudAdapter:
         self._profiles = None
 
     def load_window(self, start, end):
-        window = self.source.read("current", start, end)
-        scores = self.source.read("scores_current", start, end)
-        window["score"] = scores["score"].to_numpy()          # the score log, row for row
-        return window
+        return self.source.read("predictions", start, end)       # the 9 logged inputs + the score
 
-    def load_labels(self, start, end):
-        # Replay: every label of the window is known. Live: only rows older than label_delay_days.
-        window = self.load_window(start, end)
-        return window[[TIME, "score", "is_fraud"]]
+    def load_labels(self, start, end, as_of=None):
+        labels = self.source.read("labels", start, end, as_of)  # only labels that had arrived by as_of
+        return labels if len(labels) else None
 
     def profiles(self):
         if self._profiles is None:
@@ -80,6 +105,9 @@ class FraudAdapter:
 
         if sig["layer"] == "label":
             y = window["is_fraud"].to_numpy() == 1
+            if y.sum() < sig["min_events"]:
+                # too few frauds to judge ("insufficient data"); also: with 0 frauds there is nothing to resample
+                return {"value": None, "hi": None, "events": int(y.sum())}
             if sig["name"] == "recall":
                 value, lo, hi = boot_ci(y, alert, recall, n_boot=200, seed=42)
                 return {"value": value, "hi": hi, "events": int(y.sum()),

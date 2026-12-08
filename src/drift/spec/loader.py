@@ -36,8 +36,15 @@ def load_spec(path, model_features=None):
             if all(s is None for s in sources):
                 raise ValueError(f"{name}: alerting signal needs luck, block or materiality")
 
-        # 4. A label signal must say how long labels take and how many it needs
+        # 4. A label signal must say how long labels take and how many it needs. The delay has ONE source:
+        #    the spec's labels block, which the label-arrival code also reads; a different copy is refused.
         if sig["layer"] == "label":
+            shared = spec.get("labels", {}).get("delay_days")
+            if shared is not None and sig.get("label_delay_days", shared) != shared:
+                raise ValueError(f"{name}: label_delay_days {sig['label_delay_days']} differs from labels.delay_days "
+                                 f"{shared}, which the label-arrival code uses")
+            if shared is not None:
+                sig["label_delay_days"] = shared
             for key in ["label_delay_days", "min_events"]:
                 if key not in sig:
                     raise ValueError(f"{name}: label signal needs {key}")

@@ -10,7 +10,8 @@ from drift.spec.loader import load_spec
 FIX = Path(__file__).resolve().parent / "fixtures"
 SPECS = FIX / "specs"
 PROFILES = FIX / "profiles"
-FRAUD_TIMES = {"current": "trans_date_trans_time", "scores_current": "trans_date_trans_time"}
+FRAUD_TIMES = {"predictions": "trans_date_trans_time", "labels": "trans_date_trans_time"}
+LABELS = {"labels": "label_arrived_at"}
 JAN_2021 = (pd.Timestamp("2021-01-01"), pd.Timestamp("2021-02-01"))
 
 
@@ -20,13 +21,13 @@ def fraud_spec():
 
 
 def fraud_adapter(folder, spec):
-    return FraudAdapter(ParquetSource(FIX / folder, FRAUD_TIMES), PROFILES, contracts=spec["data_contracts"])
+    return FraudAdapter(ParquetSource(FIX / folder, FRAUD_TIMES, LABELS), PROFILES, contracts=spec["data_contracts"])
 
 
 @pytest.fixture
 def tickets_adapter():
     spec = load_spec(SPECS / "valid_tickets.yaml")
-    source = ParquetSource(FIX / "tickets", {"router_preds_day9": "month"})
+    source = ParquetSource(FIX / "tickets", {"log": "month", "labels": "month"}, LABELS)
     return TicketsAdapter(source, PROFILES, contracts=spec["data_contracts"], pool_months=3), spec
 
 

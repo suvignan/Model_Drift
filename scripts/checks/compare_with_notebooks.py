@@ -1,6 +1,6 @@
 """Parity: the package must reproduce what the notebooks saved. Runs locally on the real data, not in CI.
 
-    python scripts/compare_with_notebooks.py
+    python scripts/checks/compare_with_notebooks.py
 """
 import json
 from pathlib import Path
@@ -17,7 +17,7 @@ from drift.metrics.thresholds import (apply_persistence, apply_prior_explainer, 
 from drift.profiles.profile import bin_counts_numeric, bucket_ids, make_profile
 from drift.spec.loader import load_spec
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 PROC = ROOT / "data/processed"
 CONFIG = ROOT / "config"
 FRAUD_REPO = ROOT.parent / "Fraud Detection"
@@ -181,6 +181,9 @@ same_frame(fraud_replay, pd.read_parquet(PROC / "fraud/replay_day9.parquet"), "d
 
 # ---------- Day 9: tickets replay ----------
 tickets_spec = load_spec(CONFIG / "monitoring_spec_tickets.yaml")
+for sig in tickets_spec["signals"]:
+    if sig.get("source") == "request_metrics":
+        sig["active"] = False              # Day 9 ran before the router logged these (switched on Day 11)
 ticket_sigs = {sig["name"]: sig for sig in tickets_spec["signals"]}
 preds = pd.read_parquet(PROC / "tickets/router_preds_day9.parquet")
 TICKET_MONTHS = sorted(preds["month"].unique())
@@ -283,13 +286,16 @@ def same_levels(new, old, name):
 
 
 PROFILES = ROOT / "profiles"
-fraud_adapter = FraudAdapter(ParquetSource(PROC / "fraud", {"current": "trans_date_trans_time",
-                                                            "scores_current": "trans_date_trans_time"}),
+# The adapter's logical tables, built from the notebook files (all labels known, as in the Day 9 replay)
+fraud_frames = {"predictions": current.assign(score=scores_cur["score"].to_numpy()), "labels": scores_cur}
+fraud_adapter = FraudAdapter(ParquetSource(time_cols={"predictions": "trans_date_trans_time",
+                                                      "labels": "trans_date_trans_time"}, frames=fraud_frames),
                              PROFILES, contracts=fraud_spec["data_contracts"])
 starts = [pd.Timestamp(m + "-01") for m in MONTHS]
 same_levels(replay_through(fraud_adapter, fraud_spec, starts, pd.DateOffset(months=1)), fraud_replay, "day9 fraud replay")
 
-tickets_adapter = TicketsAdapter(ParquetSource(PROC / "tickets", {"router_preds_day9": "month"}), PROFILES,
+tickets_adapter = TicketsAdapter(ParquetSource(time_cols={"log": "month", "labels": "month"},
+                                               frames={"log": preds, "labels": preds}), PROFILES,
                                  contracts=tickets_spec["data_contracts"])
 starts = [pd.Timestamp(m + "-01") for m in LIVE_MONTHS]
 same_levels(replay_through(tickets_adapter, tickets_spec, starts, pd.DateOffset(months=1)), tickets_replay,

@@ -12,7 +12,12 @@ windows:
   cadence: weekly
   length_days: 7
   min_rows: 20000                  # buyers per week; Day 8 weeks had 63k-120k
-  label_delay_days: 7              # purchases of the week are known one week later
+  traffic: live
+  retention_weeks: 4               # Day 11: label delay 7 d + one 7-day window = 2 w, +2 margin; then counts only
+
+labels:
+  delay_days: 7                    # purchases of the week are known one week later
+  arrival_column: label_arrived_at
 
 baselines:
   label_free:
@@ -86,7 +91,6 @@ signals:
     kind: ratio
     direction: low
     alert: true
-    label_delay_days: 7
     min_events: 20000              # buyers
     block: 2.0                     # the gate line
     block_red: 1.5                 # the gate floor
@@ -96,7 +100,6 @@ signals:
     kind: metric
     direction: low
     alert: false                   # easy and hard weeks move it; lift cancels that, so lift is the alerting form
-    label_delay_days: 7
     min_events: 20000
 
 window_rule:

@@ -2,6 +2,7 @@
 numpy==2.5.3
 pandas==3.0.6
 scipy==1.18.1            # jensenshannon, chi2_contingency
-pyarrow==25.0.1          # ParquetSource (until Day 11 moves the job to Neon)
+pyarrow==25.0.1          # ParquetSource (fixtures, notebook files)
 pyyaml==6.0.4            # monitoring specs
-psycopg[binary]==3.3.9   # Neon (Postgres); the binary wheel ships libpq, no compiler in the image
+psycopg[binary]==3.3.9   # Neon (Postgres) driver; the binary wheel ships libpq, no compiler in the image
+SQLAlchemy==2.1.4        # the ORM (src/drift/db.py, NeonSource), same version as the fraud API
