@@ -60,6 +60,19 @@ jobs:
         run: |
           if [ "$DRY_RUN" = "false" ]; then FLAG=--no-dry-run; else FLAG=--dry-run; fi
           python -m drift.run --trigger "$TRIGGER" $FLAG --as-of "$AS_OF" --services "$SERVICES"
+      # Dead man's switch: healthchecks.io emails us if no ping arrives for 8 days, which catches the job never
+      # starting at all (GitHub pausing the cron, a broken workflow file), something no code inside the job can see.
+      # Real runs only: a dry manual run pinging would hide a paused schedule.
+      - name: Heartbeat (success)
+        if: ${{ success() && env.DRY_RUN == 'false' }}
+        run: curl -fsS -m 10 --retry 5 "$HC_PING_URL" > /dev/null
+        env:
+          HC_PING_URL: ${{ secrets.HC_PING_URL }}
+      - name: Heartbeat (failure)
+        if: ${{ failure() && env.DRY_RUN == 'false' }}
+        run: curl -fsS -m 10 --retry 5 "$HC_PING_URL/fail" > /dev/null
+        env:
+          HC_PING_URL: ${{ secrets.HC_PING_URL }}
 
   report:
     needs: drift
