@@ -1,7 +1,8 @@
 {
  "service": "recsys",
  "baseline": "training_week_of_served_table",
- "created": "2026-12-06",
+ "created": "2026-12-08",
+ "model_hash": null,
  "source": {
   "repo": "Recommendation_System",
   "commit": "ab073dd",

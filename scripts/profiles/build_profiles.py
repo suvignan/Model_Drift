@@ -2,14 +2,16 @@
 
     python scripts/profiles/build_profiles.py
 """
+import hashlib
+import json
 import subprocess
 from datetime import date
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from recsys.components.list_builder import top_articles
 
+from drift.adapters.recsys import top_articles, week_profile
 from drift.metrics.distances import js_drift
 from drift.metrics.psi import psi, score_from_counts
 from drift.profiles.profile import (bin_counts_categorical, bin_counts_numeric, load_profile, make_profile,
@@ -20,6 +22,16 @@ PROC = ROOT / "data/processed"
 OUT = ROOT / "profiles"
 TODAY = date.today().isoformat()
 TOL = 1e-12
+
+# The model each profile was built for, in the form the service reports it (Day 12 preflight: the job compares it
+# with the running service before computing anything; a mismatch = red "profile built for another model").
+FRAUD_REPO = ROOT.parent / "Fraud Detection"
+TICKETS_REPO = ROOT.parent / "Support Ticket Routing"
+RECSYS_REPO = ROOT.parent / "Recommendation System"
+FRAUD_HASH = hashlib.md5((FRAUD_REPO / "models/model.json").read_bytes()).hexdigest()[:12]         # /health model_version
+TICKETS_HASH = json.loads((TICKETS_REPO / "models/manifest.json").read_text())["checksums"][
+    "models/logreg_b.joblib"][:12]                                                                # /version model_sha256
+SERVED = json.loads((RECSYS_REPO / "artifacts/recommendation_table/serving/serving_manifest.json").read_text())
 
 FEATURE_KIND = {"amt": "psi", "age": "psi", "secs_since_last": "psi", "card_avg_amt_before": "psi",
                 "amt_ratio": "psi", "hour": "psi", "txn_count_24h": "psi", "category": "js", "is_first_txn": "js"}
@@ -45,7 +57,7 @@ for m in sorted(current["month"].unique()):
     windows[m] = current[current["month"] == m]
 
 fraud_reference = {
-    "service": "fraud", "baseline": "reference", "created": TODAY,
+    "service": "fraud", "baseline": "reference", "created": TODAY, "model_hash": FRAUD_HASH,
     "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
                "rows": len(reference), "period": "2019-01-01..2020-03-20"},
     "features": {},
@@ -84,7 +96,7 @@ score_edges[0], score_edges[-1] = -np.inf, np.inf
 
 val_alert = val_scores >= CUTOFF
 fraud_val_scores = {
-    "service": "fraud", "baseline": "val", "created": TODAY,
+    "service": "fraud", "baseline": "val", "created": TODAY, "model_hash": FRAUD_HASH,
     "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
                "rows": len(scores_val), "period": "2020-03-21..2020-06-21"},
     "cutoff": CUTOFF,
@@ -119,7 +131,7 @@ score_ref_month = scores_ref["trans_date_trans_time"].dt.strftime("%Y-%m")
 SEASONAL = ["secs_since_last", "txn_count_24h"]
 
 fraud_seasonal = {
-    "service": "fraud", "baseline": "same_month_in_reference", "created": TODAY,
+    "service": "fraud", "baseline": "same_month_in_reference", "created": TODAY, "model_hash": FRAUD_HASH,
     "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
                "rows": len(reference), "period": "2019-01..2019-12"},
     "features": {},
@@ -154,12 +166,11 @@ assert gap <= TOL
 preds = pd.read_parquet(PROC / "tickets/router_preds_day9.parquet")
 TICKET_MONTHS = sorted(preds["month"].unique())
 LIVE_MONTHS = [m for m in TICKET_MONTHS if m >= "2025-01"]
-TICKETS_REPO = ROOT.parent / "Support Ticket Routing"
 # The rolling 2-month reference is NOT a file: the tickets adapter rebuilds it from the log for every window.
 
 train = preds[preds["month"] < "2025-01"]
 tickets_train = {
-    "service": "tickets", "baseline": "train", "created": TODAY,
+    "service": "tickets", "baseline": "train", "created": TODAY, "model_hash": TICKETS_HASH,
     "source": {"repo": "Support-Ticket-Routing", "commit": commit_of(TICKETS_REPO),
                "rows": len(train), "period": f"{train['month'].min()}..{train['month'].max()}"},
     "features": {"team_mix_pred": make_profile(train["pred"], "js")},
@@ -179,20 +190,16 @@ assert gap <= TOL
 
 # ---------- recsys: the week the frozen lists were built on ----------
 FROZEN_END_WEEK = 9                       # history weeks 0-9 of the window starting 2020-02-26; T0 = 2020-05-06
-FILLER = 30
 transactions = pd.read_parquet(ROOT / "data/raw/recsys/ingested_2020-02-26_30w/transactions.parquet",
                                columns=["article_id", "week"])
 train_week = transactions[transactions["week"] == FROZEN_END_WEEK]["article_id"]
-train_counts = train_week.value_counts()
-top1000 = [str(a) for a in train_counts.nlargest(1000).index]
 
 recsys_week = {
     "service": "recsys", "baseline": "training_week_of_served_table", "created": TODAY,
-    "source": {"repo": "Recommendation_System", "commit": commit_of(ROOT.parent / "Recommendation System"),
+    "model_hash": None,                   # the Day 8 frozen table: a notebook experiment, never deployed
+    "source": {"repo": "Recommendation_System", "commit": commit_of(RECSYS_REPO),
                "rows": len(train_week), "period": "week 9 of the 2020-02-26 window (the week before T0 2020-05-06)"},
-    "top100": [str(a) for a in top_articles(train_week, 100)],
-    "pop30": [str(a) for a in top_articles(train_week, FILLER)],   # the served popularity list (filler candidates)
-    "features": {"article_id": {"kind": "js", "cats": top1000, "counts": bin_counts_categorical(train_week, top1000)}},
+    **week_profile(train_week),
 }
 save_profile(recsys_week, OUT / "recsys_week_profile.json")
 
@@ -210,6 +217,25 @@ for h in saved.index:
 gap = worst_gap(pairs)
 print(f"recsys_week_profile: {len(pairs)} values (3 signals x {len(saved)} weeks), max |profile - Day 8| = {gap:.1e}")
 assert gap <= TOL
+
+
+# ---------- recsys: the week the DEPLOYED table was built on (what the live job compares with) ----------
+# The recommender's window starts 2020-07-01; its served table uses history up to its week 11 = 2020-09-16..22,
+# which is week 29 of our 2020-02-26 window.
+served_start = pd.Timestamp("2020-07-01") + pd.Timedelta(days=7 * SERVED["history_end_week"])
+served_week = int((served_start - pd.Timestamp("2020-02-26")).days // 7)
+served_articles = transactions[transactions["week"] == served_week]["article_id"]
+recsys_served = {
+    "service": "recsys", "baseline": "training_week_of_served_table", "created": TODAY,
+    "model_hash": SERVED["table_version"][:12],
+    "source": {"repo": "Recommendation_System", "commit": commit_of(RECSYS_REPO), "rows": len(served_articles),
+               "period": f"{served_start.date()}..{(served_start + pd.Timedelta(days=6)).date()} "
+                         f"(the served table's history_end_week {SERVED['history_end_week']})"},
+    **week_profile(served_articles),
+}
+save_profile(recsys_served, OUT / "recsys_served_table.json")
+print(f"recsys_served_table: week {served_start.date()}, {len(served_articles):,} items sold, "
+      f"table {recsys_served['model_hash']}")
 
 
 # ---------- sizes ----------

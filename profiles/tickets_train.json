@@ -1,10 +1,11 @@
 {
  "service": "tickets",
  "baseline": "train",
- "created": "2026-12-06",
+ "created": "2026-12-08",
+ "model_hash": "240d83fddbbe",
  "source": {
   "repo": "Support-Ticket-Routing",
-  "commit": "7ba03f3",
+  "commit": "c0ef458",
   "rows": 367414,
   "period": "2023-01..2024-12"
  },

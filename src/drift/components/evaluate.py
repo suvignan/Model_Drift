@@ -40,11 +40,23 @@ def evaluate_window(adapter, spec, start, end, previous=None, as_of=None) -> lis
     labels = None
     labels_loaded = False
 
+    # Too few rows: the drift maths would mostly measure noise, so the window is not judged (never green).
+    # Label signals keep their own minimum (min_events).
+    n = adapter.window_size(window) if hasattr(adapter, "window_size") else len(window)
+    min_rows = spec.get("windows", {}).get("min_rows", 0)
+    too_small = n < min_rows
+    small_reason = f"n={n:,} < min_rows={min_rows:,}"
+
     values = {}
     judged = {}
     lines = {}
     for sig in spec["signals"]:
         if not sig.get("active", True):
+            continue
+        if too_small and sig["layer"] != "label":
+            judged[sig["name"]] = ("insufficient data", small_reason)
+            values[sig["name"]] = None
+            lines[sig["name"]] = (None, None)
             continue
 
         # 1. Which data: label signals read the (late) labels, the rest read the window
@@ -91,14 +103,14 @@ def evaluate_window(adapter, spec, start, end, previous=None, as_of=None) -> lis
             value = value["value"]
         results.append({"signal": name, "layer": sig["layer"], "alert": sig["alert"], "value": value,
                         "amber": lines[name][0], "red": lines[name][1],
-                        "level": judged[name][0], "reason": judged[name][1]})
+                        "level": judged[name][0], "reason": judged[name][1], "n": n})
 
     # 5. Data contracts, if the adapter has them
     if hasattr(adapter, "contracts"):
         ok = adapter.contracts(window)
         results.append({"signal": "data_contracts", "layer": "contract", "alert": True, "value": float(ok),
                         "amber": None, "red": None, "level": "green" if ok else "red",
-                        "reason": None if ok else "data contract failed"})
+                        "reason": None if ok else "data contract failed", "n": n})
     return results
 
 

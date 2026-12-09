@@ -8,10 +8,16 @@ model:
   artifact: "lists table + ALS factors"
   threshold_param: params.yaml#gate.min_lift_over_popularity
 
+service_check:                     # Day 12 preflight: asked BEFORE any maths (Render may take ~1 min to wake: retried 2 min)
+  url_env: RECSYS_URL                # the service's base URL (a GitHub secret; never in code)
+  hash_field: table_version      # read from /version (or /health); must equal the profile's model_hash
+  counters: /health                # log_writes, log_write_failures since the service started
+
 windows:
   cadence: weekly
   length_days: 7
-  min_rows: 20000                  # buyers per week; Day 8 weeks had 63k-120k
+  align: wednesday                 # Day 12: H&M weeks run Wed-Tue; a window always ends on a Wednesday 00:00 UTC
+  min_rows: 20000                  # items sold per week (the feed is aggregated); the served table's week sold 216,792
   traffic: live
   retention_weeks: 4               # Day 11: label delay 7 d + one 7-day window = 2 w, +2 margin; then counts only
 
@@ -39,6 +45,9 @@ gate:                              # decision 12: two steps, so a strong-popular
   fail_below: 1.5                       # ALS + popularity without repurchase was 1.55x on test
 
 data_contracts:
+  - {field: log_write_failures, rule: max_share, max_share: 0.01, source: health}
+    # Day 12: failed log writes / all writes since startup. Above 1% the logs are a biased sample -> red, no maths.
+    # A service that doesn't report it yet -> "unknown" (amber).
   - {field: lists, rule: exactly_k_distinct, k: 10}
   - {field: article_id, rule: in_catalog}
   - {field: als_age_weeks, rule: max, max: 4}

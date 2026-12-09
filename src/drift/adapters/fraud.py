@@ -58,6 +58,11 @@ class FraudAdapter:
         self.contract_rules = list(contracts)      # the spec's data_contracts
         self._profiles = None
 
+    @property
+    def model_hash(self):
+        """The model the score profile was built for (the API's model_version)."""
+        return self.profiles()["val_scores"].get("model_hash")
+
     def load_window(self, start, end):
         return self.source.read("predictions", start, end)       # the 9 logged inputs + the score
 
@@ -125,6 +130,8 @@ class FraudAdapter:
     def contracts(self, window):
         """Every data contract of the spec must hold; checked before any drift maths."""
         for rule in self.contract_rules:
+            if rule.get("source") == "health":
+                continue                                   # read from the API's /health by the job, not the log
             column = window[rule["field"]]
             if rule["rule"] == "in_set":
                 allowed = set(self.profiles()["reference"]["features"][rule["field"]]["cats"])

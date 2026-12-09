@@ -1,0 +1,95 @@
+name: Drift weekly
+
+on:
+  schedule:
+    - cron: "17 3 * * 3"            # Wednesdays 03:17 UTC: after recsys' Wed-Tue week closes
+  workflow_dispatch:
+    inputs:
+      as_of:
+        description: "YYYY-MM-DD (empty = today, UTC)"
+        required: false
+        default: ""
+      services:
+        description: "comma list (empty = all; 'fire_drill' = only the drill)"
+        required: false
+        default: ""
+      dry_run:
+        description: "compute and save, but email nobody"
+        type: boolean
+        default: true
+      fire_drill:
+        description: "red / green = add the fixture service (Day 12 fire drill); empty = off"
+        required: false
+        default: ""
+
+concurrency:
+  group: drift-weekly
+  cancel-in-progress: false          # never two runs at once, and never kill one half-way
+
+permissions:
+  contents: write                    # the report job pushes the gh-pages branch
+
+jobs:
+  drift:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      DRIFT_JOB_URL: ${{ secrets.DRIFT_DATABASE_URL }}   # the drift_job login: SELECT on logs, writes only in drift
+      RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+      ALERT_TO: ${{ secrets.ALERT_TO }}
+      ALERT_FROM: ${{ secrets.ALERT_FROM }}
+      FRAUD_URL: ${{ secrets.FRAUD_URL }}
+      TICKETS_URL: ${{ secrets.TICKETS_URL }}
+      RECSYS_URL: ${{ secrets.RECSYS_URL }}
+      PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+      # Scheduled runs send real emails; manual runs are dry unless the box is unticked
+      DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
+      TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}
+      AS_OF: ${{ inputs.as_of }}               # passed as env, never pasted into the script (no injection)
+      SERVICES: ${{ inputs.services }}
+      DRIFT_FIRE_DRILL: ${{ inputs.fire_drill }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.5"
+          cache: pip
+      - name: Install (job image deps only)
+        run: pip install -r requirements-job.txt && pip install --no-deps -e .
+      - name: Run the drift job
+        run: |
+          if [ "$DRY_RUN" = "false" ]; then FLAG=--no-dry-run; else FLAG=--dry-run; fi
+          python -m drift.run --trigger "$TRIGGER" $FLAG --as-of "$AS_OF" --services "$SERVICES"
+
+  report:
+    needs: drift
+    if: ${{ !cancelled() && inputs.fire_drill == '' }}   # a partial run still gets its reports
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DRIFT_JOB_URL: ${{ secrets.DRIFT_DATABASE_URL }}
+      PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Bring last weeks' reports (none on the very first run)
+        uses: actions/checkout@v5
+        continue-on-error: true
+        with:
+          ref: gh-pages
+          path: site
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13.5"
+          cache: pip
+      - name: Install (job + Evidently)
+        run: pip install -r requirements-report.txt && pip install --no-deps -e .
+      - name: Build the Evidently pages (keeps the newest 12 per service)
+        run: |
+          rm -rf site/.git
+          python scripts/make_reports.py --site site
+      - name: Publish to GitHub Pages
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./site
+          force_orphan: true         # one commit: pruned pages don't pile up in the branch history

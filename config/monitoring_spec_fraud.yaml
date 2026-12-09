@@ -8,6 +8,11 @@ model:
   artifact: models/model.json
   threshold_param: params.yaml#evaluation.cutoff        # 0.90 = analyst capacity (~1,500 alerts per 3 months)
 
+service_check:                     # Day 12 preflight: asked BEFORE any maths (Render may take ~1 min to wake: retried 2 min)
+  url_env: FRAUD_URL                # the service's base URL (a GitHub secret; never in code)
+  hash_field: model_version      # read from /version (or /health); must equal the profile's model_hash
+  counters: /health                # log_writes, log_write_failures since the service started
+
 windows:
   cadence: weekly                  # how often the job runs
   length_days: 28                  # rolling window it looks at
@@ -39,6 +44,9 @@ baselines:
     2020-03: "partial (20 of 31 days)"
 
 data_contracts:                    # checked BEFORE any drift maths; failure = red + stop
+  - {field: log_write_failures, rule: max_share, max_share: 0.01, source: health}
+    # Day 12: failed log writes / all writes since startup. Above 1% the logs are a biased sample -> red, no maths.
+    # A service that doesn't report it yet -> "unknown" (amber).
   - {field: category, rule: in_set, values_from: "Fraud Detection/models/feature_spec.json"}  # Day 6 E: renamed category
   - {field: amt, rule: range, min: 0, max: 57898}       # 2 x max train amt (guardrails.json 28,948.9)
   - {field: amt, rule: share_above, threshold: 1491.65, max_share: 0.0025}

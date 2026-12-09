@@ -8,10 +8,17 @@ model:
   artifact: models/manifest.json (lr)
   threshold_param: params.yaml#serving.thresholds.lr   # 0.6: confidence below -> human review
 
+service_check:                     # Day 12 preflight: asked BEFORE any maths (Render may take ~1 min to wake: retried 2 min)
+  url_env: TICKETS_URL                # the service's base URL (a GitHub secret; never in code)
+  hash_field: model_sha256       # read from /version (or /health); must equal the profile's model_hash
+  counters: /health                # log_writes, log_write_failures since the service started
+
 windows:
   cadence: weekly
   length_days: 28
-  min_rows: 5000                   # train months had 9k-27k tickets; below 5k the mix is too noisy
+  min_rows: 2000                   # Day 12: the luck part now sizes the line to the window (scripts/checks/ticket_luck.py);
+                                   # at 2,000 vs a 4,000 reference every luck line is still below its block line
+                                   # (team_mix 0.055 vs 0.061), so the block decides. Was 5,000 before luck existed.
   traffic: live
   retention_weeks: 8               # Day 11: labels arrive in 14 d + one 28-day window = 6 w, +2 margin. macro-F1
                                    # pooling needs up to 6 months of LABELS, kept as per-class confusion counts, not rows
@@ -33,6 +40,9 @@ baselines:
     desc: "2025-01..2025-02"
 
 data_contracts:
+  - {field: log_write_failures, rule: max_share, max_share: 0.01, source: health}
+    # Day 12: failed log writes / all writes since startup. Above 1% the logs are a biased sample -> red, no maths.
+    # A service that doesn't report it yet -> "unknown" (amber).
   - {field: narrative, rule: not_empty_share, min_share: 0.99}
   - {field: n_chars, column: text_len, rule: max, max: 35000}     # logged len(raw text); router serving.max_chars
   - {field: raw_has_xxxx, column: has_xxxx, rule: contains_share, pattern: "XXXX", min_share: 0.25}
@@ -44,15 +54,17 @@ estimators:
   label_mix: {method: BBSE, from: log, confusion_matrix: val}   # Day 7: cut the naive mix error by 1/3
 
 signals:
-  # ---------- from the router log (available now). Thresholds = max of "month vs previous 2 months"
-  # over the 22 train months 2023-03..2024-12 (Day 9); red = 2 x amber. No luck part: train months
-  # (9k-27k rows) are smaller than live months, so their max already includes more noise.
+  # ---------- from the router log. Thresholds = max(luck(n), block). block = max of "month vs previous 2 months"
+  # over the 22 train months 2023-03..2024-12 (Day 9); red = 2 x amber. luck: Day 12 random-row null on the
+  # replayed log (3,000 vs 6,000 rows, 200 draws), c = q99 / formula. At 3,000 a month luck is 27-73% of the
+  # block line, so none of the replay's red was noise (4 red signals before and after).
   - name: team_mix_pred
     layer: score
     kind: js
     source: log
     direction: high
     alert: true
+    luck: {c: 0.63, bins: 11, form: js}   # c 0.71 at 1,500 rows
     block: 0.0607                  # 2024-06
   - name: conf
     layer: score
@@ -60,6 +72,7 @@ signals:
     source: log
     direction: high
     alert: true
+    luck: {c: 2.39, bins: 10}      # c 2.26 at 1,500 rows
     block: 0.0398                  # 2024-06
   - name: text_len
     layer: input
@@ -68,6 +81,7 @@ signals:
     direction: high
     alert: true
     desc: "tokens after clean_text"
+    luck: {c: 2.23, bins: 10}      # c 2.30 at 1,500 rows
     block: 0.0163                  # 2024-06
   - name: review_rate_change
     layer: workload
@@ -93,6 +107,7 @@ signals:
     active: true                   # Day 11: logged by the router (src/request_metrics.py)
     direction: high
     alert: true
+    luck: {c: 5.52, bins: 2}       # mostly 0: 2 bins, so the formula fits worse (c 5.1-5.5)
     block: 0.0060                  # Day 7 month-block vs train; recalibrate vs the rolling reference on Day 11
   - name: n_placeholders
     layer: input
@@ -101,6 +116,7 @@ signals:
     active: true                   # Day 11: logged by the router (src/request_metrics.py)
     direction: high
     alert: true
+    luck: {c: 3.62, bins: 6}       # discrete counts: 6 bins (c 3.0-3.6)
     block: 0.0177                  # Day 7 redaction_share month-block; exact count replaces startswith('redacted')
   - name: top2_margin
     layer: score

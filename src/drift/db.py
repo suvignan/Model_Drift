@@ -27,6 +27,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Text,
+    UniqueConstraint,
     Uuid,
     create_engine,
     func,
@@ -154,8 +155,100 @@ class Purchase(Base):
     label_arrived_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
+# ---------- the drift job's results (schema drift, written by the drift_job login; Day 12) ----------
+# The dashboard and the emails read from here. Two unique constraints make a rerun safe: the same window updates its
+# report instead of adding one, and the database itself refuses a second email for the same change.
+# NULLS NOT DISTINCT: replay_kind is NULL for real runs, and Postgres normally treats two NULLs as different.
+
+def _when(nullable=False) -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), nullable=nullable)
+
+
+class Run(Base):
+    """One row per job run."""
+    __tablename__ = "runs"
+    __table_args__ = (
+        CheckConstraint("trigger IN ('cron', 'manual', 'backfill')", name="runs_trigger_valid"),
+        CheckConstraint("status IN ('running', 'ok', 'partial', 'failed')", name="runs_status_valid"),
+        {"schema": "drift"},
+    )
+
+    run_id: Mapped[int] = mapped_column(primary_key=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    finished_at: Mapped[datetime | None] = _when(nullable=True)
+    as_of: Mapped[datetime] = _when()
+    trigger: Mapped[str] = mapped_column(Text)
+    git_sha: Mapped[str | None] = mapped_column(Text)
+    dry_run: Mapped[bool] = mapped_column(Boolean, server_default="true")   # sent no email: its levels never count
+    status: Mapped[str] = mapped_column(Text, server_default="running")
+    error: Mapped[str | None] = mapped_column(Text)
+
+
+class Report(Base):
+    """One row per service x window: the level the job decided, and why."""
+    __tablename__ = "reports"
+    __table_args__ = (
+        UniqueConstraint("service", "window_end", "as_of", "replay_kind", name="reports_one_per_window",
+                         postgresql_nulls_not_distinct=True),
+        CheckConstraint("replay_kind IS NULL OR replay_kind IN ('notebook', 'log')", name="reports_replay_kind_valid"),
+        Index("idx_reports_service_end", "service", "window_end"),
+        {"schema": "drift"},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    run_id: Mapped[int] = mapped_column(ForeignKey("drift.runs.run_id"))
+    service: Mapped[str] = mapped_column(Text)
+    window_start: Mapped[datetime] = _when()
+    window_end: Mapped[datetime] = _when()
+    as_of: Mapped[datetime] = _when()
+    level: Mapped[str] = mapped_column(Text)              # green / amber / red / insufficient data
+    prev_level: Mapped[str | None] = mapped_column(Text)
+    reasons: Mapped[list] = mapped_column(JSONB)
+    replay_kind: Mapped[str | None] = mapped_column(Text)  # NULL = a real run; notebook / log = backfilled history
+    report_url: Mapped[str | None] = mapped_column(Text)   # the Evidently page on GitHub Pages
+
+
+class SignalValue(Base):
+    """One row per service x window x signal: one simple SELECT draws a signal's line over time."""
+    __tablename__ = "signal_values"
+    __table_args__ = (UniqueConstraint("report_id", "signal", name="signal_values_one_per_report"), {"schema": "drift"})
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    report_id: Mapped[int] = mapped_column(ForeignKey("drift.reports.id", ondelete="CASCADE"))
+    signal: Mapped[str] = mapped_column(Text)
+    layer: Mapped[str] = mapped_column(Text)
+    value: Mapped[float | None] = mapped_column(Double)
+    amber: Mapped[float | None] = mapped_column(Double)
+    red: Mapped[float | None] = mapped_column(Double)
+    level: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)
+    n: Mapped[int | None] = mapped_column(Integer)           # rows in the window
+
+
+class Alert(Base):
+    """One row per email. The unique constraint is the duplicate guard: a second insert of the same change fails."""
+    __tablename__ = "alerts"
+    __table_args__ = (
+        UniqueConstraint("service", "window_end", "to_level", "kind", name="alerts_one_per_change",
+                         postgresql_nulls_not_distinct=True),
+        CheckConstraint("kind IN ('change', 'digest', 'job_failure')", name="alerts_kind_valid"),
+        {"schema": "drift"},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    service: Mapped[str] = mapped_column(Text)
+    window_end: Mapped[datetime] = _when()
+    kind: Mapped[str] = mapped_column(Text)
+    from_level: Mapped[str | None] = mapped_column(Text)
+    to_level: Mapped[str | None] = mapped_column(Text)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    provider_id: Mapped[str | None] = mapped_column(Text)   # Resend's email id
+    status: Mapped[str] = mapped_column(Text, server_default="pending")   # pending / sent / dry_run / failed
+
+
 LOGS = [FraudPrediction, TicketPrediction, ServedRecommendation]
-OWN_TABLES = [TicketLabel, WeeklyArticleSales, Purchase]
+DRIFT_TABLES = [Run, Report, SignalValue, Alert]
+OWN_TABLES = [TicketLabel, WeeklyArticleSales, Purchase] + DRIFT_TABLES
 SCHEMAS = ["fraud", "tickets", "recsys", "drift"]
 
 
@@ -241,5 +334,8 @@ def grant_drift_job(engine, password: str | None = None) -> None:
             "GRANT recsys_app TO CURRENT_USER",              # the owner may act for the recsys app's role ...
             "ALTER DEFAULT PRIVILEGES FOR ROLE recsys_app IN SCHEMA recsys GRANT SELECT ON TABLES TO drift_job",
             "GRANT USAGE, CREATE ON SCHEMA drift TO drift_job",
+            # The job's own results: read and write, never DROP (the owner keeps that)
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA drift TO drift_job",
+            "GRANT USAGE ON ALL SEQUENCES IN SCHEMA drift TO drift_job",
         ]:
             conn.execute(text(statement))

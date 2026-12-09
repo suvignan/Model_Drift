@@ -11,13 +11,16 @@ src/drift/metrics/      PSI, JS, KS, luck formula, one threshold rule, label met
 src/drift/profiles/     reference profiles: bin edges + counts, saved as small JSON files
 src/drift/spec/         load_spec: reads config/monitoring_spec_<service>.yaml, refuses a broken one
 src/drift/adapters/     one adapter per service: load_window, load_labels, profiles, custom_signal
-src/drift/components/   evaluate_window(adapter, spec, start, end, as_of): one result per signal
+src/drift/components/   evaluate_window (one result per signal), drift_job (the weekly run), store, notify (emails)
+src/drift/run.py        the job's CLI: python -m drift.run --as-of 2026-12-09 --services fraud,tickets --dry-run
 src/drift/db.py         the Neon tables as SQLAlchemy ORM classes; setup_database() makes Neon match them
 profiles/               the JSON profiles the job reads (KB, committed)
 scripts/setup/          setup_db.py (schema + read-only drift_job login), check_roles.py, storage_budget.py
 scripts/replay/         replay the history through the real APIs into Neon, and the simulated label feeds
 scripts/profiles/       build_profiles.py, recsys_seasonal.py
-scripts/checks/         compare_with_notebooks.py (parity), check_fraud_features.py, check_neon_vs_parquet.py
+scripts/checks/         compare_with_notebooks.py (parity), check_neon_vs_parquet.py, ticket_luck.py, ...
+scripts/backfill.py     history into drift.reports: the notebooks' replays and the real job over the replayed logs
+scripts/make_reports.py Evidently pages for GitHub Pages
 app/                    (Day 15) the FastAPI dashboard
 ```
 
@@ -43,6 +46,29 @@ logs (`scripts/setup/check_roles.py` proves its INSERT / UPDATE / DELETE are ref
 - **History replayed through the real APIs:** 80 fraud cards (46,641 transactions, whole cards in time order),
   15,000 tickets (Jan–May 2025), and the recommender's refreshed timeline for 20,000 customers.
   `scripts/checks/check_neon_vs_parquet.py`: Neon and the notebook files give identical results.
+
+## The weekly job
+
+Every Wednesday GitHub Actions (`.github/workflows/drift-weekly.yml`) runs `python -m drift.run` as `drift_job`.
+For each service, one failing never stopping the others:
+
+1. **Preflight:** the model hash from the service's `/version` (or `/health`) must equal the hash its profiles were
+   built for. Otherwise the result is red ("profile built for another model") and no maths runs.
+2. **Log completeness:** `log_write_failures` from `/health`. Above 1% the logs are a biased sample: red, no maths.
+3. **Signals and level:** `evaluate_window`, for the window that just ended and for the window whose labels have just
+   arrived (labels are point in time, so the newest window never has them).
+4. **Save** to `drift.runs / reports / signal_values` (one transaction per service).
+5. **Email** through Resend only when the level changes: worse, or recovered. Same level again goes in the digest.
+   `drift.alerts` has a unique key per change, so the database itself refuses a second email; reruns are safe.
+
+A run that fails or is partial emails about itself. A job that stops running sends nothing, so the dashboard
+(Day 15) will show "last run N days ago", red after 8 days.
+
+**Reports:** Evidently gets a sample for the human-readable report (5,000 reference rows for fraud, the logged
+request metrics for tickets, sales per article for recsys). Alerts come from the profiles.
+
+**History:** `scripts/backfill.py` writes the notebooks' Day 9 replays (`replay_kind = notebook`, levels identical to
+the Day 9 tables) and the real job run week by week over the replayed logs (`replay_kind = log`). Neither emails.
 
 **Known behaviour, fraud score in December:** December 2020 vs December 2019 is 0.0025, just above the 0.0023
 "looks like last year" line, so the score shows **red until labels mature** (60 days). Then recall and precision

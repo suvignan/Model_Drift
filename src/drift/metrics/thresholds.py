@@ -202,6 +202,9 @@ def window_verdict(spec, judged, contracts_ok):
         verdict = "red"
     elif any(lvl in ("amber", "red") for lvl in alerting.values()):
         verdict = "amber"
+    elif any(lvl == "insufficient data" and by_name[name]["layer"] != "label" for name, lvl in alerting.items())             or not any(lvl == "green" for lvl in alerting.values()):
+        verdict = "insufficient data"          # an alerting input / score wasn't judged (too few rows, no reference):
+                                               # never green. Labels may lag (point in time), so they don't block it.
     else:
         verdict = "green"
 
@@ -210,14 +213,17 @@ def window_verdict(spec, judged, contracts_ok):
     for name, (lvl, reason) in judged.items():
         if lvl in ("green", "shown"):
             continue
-        if lvl == "insufficient data" and not by_name[name]["alert"]:
-            continue
+        if lvl == "insufficient data" and (not by_name[name]["alert"] or reason and reason.startswith("n=")):
+            continue                           # small-window reasons are given once, below
         note = reason or ""
         if by_name[name]["layer"] == "workload":
             note = "workload, to ops"
         elif not by_name[name]["alert"]:
             note = "monitor-only"
         reasons.append(f"{name} {lvl}" + (f" ({note})" if note else ""))
+    small = [reason for lvl, reason in judged.values() if reason and reason.startswith("n=")]
+    if small:
+        reasons.insert(0, small[0])
     return verdict, "; ".join(reasons)
 
 

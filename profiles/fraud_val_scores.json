@@ -1,10 +1,11 @@
 {
  "service": "fraud",
  "baseline": "val",
- "created": "2026-12-06",
+ "created": "2026-12-08",
+ "model_hash": "72b46678548f",
  "source": {
   "repo": "Fraud-Detection",
-  "commit": "a8208dc",
+  "commit": "a098052",
   "rows": 225709,
   "period": "2020-03-21..2020-06-21"
  },

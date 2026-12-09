@@ -6,3 +6,4 @@ pyarrow==25.0.1          # ParquetSource (fixtures, notebook files)
 pyyaml==6.0.4            # monitoring specs
 psycopg[binary]==3.3.9   # Neon (Postgres) driver; the binary wheel ships libpq, no compiler in the image
 SQLAlchemy==2.1.4        # the ORM (src/drift/db.py, NeonSource), same version as the fraud API
+resend==2.55.1           # alert emails (Day 12); 2.57 is under two weeks old
