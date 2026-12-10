@@ -8,7 +8,7 @@ import pandas as pd
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-from drift.db import Alert, Report, Run, SignalValue
+from drift.db import Alert, ModelDecision, Report, Run, SignalValue
 
 INSUFFICIENT = "insufficient data"
 
@@ -20,8 +20,11 @@ class ReportStore(Protocol):
     #   (level, {signal: level}) of the latest earlier window, from runs that could email (dry runs never count),
     #   skipping "insufficient data" (so insufficient -> red compares with the level before it). (None, {}) if none.
 
-    def save_report(self, run_id, service, window, as_of, results, level, reasons, prev_level, replay_kind) -> None: ...
-    #   One transaction. Same (service, window end, as_of, replay_kind) again = update, never a second row.
+    def save_report(self, run_id, service, window, as_of, results, level, reasons, prev_level, replay_kind) -> int: ...
+    #   One transaction. Same (service, window end, as_of, replay_kind) again = update, never a second row. -> its id
+
+    def last_retrain(self, service, since, until): ...
+    #   Day 13 cooldown: the as_of of the latest challenger request or model decision in (since, until], or None.
 
     def record_alert(self, service, window_end, kind, from_level, to_level) -> bool: ...
     #   False = this email was already sent: the caller must not send it.
@@ -47,6 +50,7 @@ class MemoryStore:
         self.runs = {}
         self.reports = {}        # (service, window_end, as_of, replay_kind) -> report dict
         self.alerts = {}         # (service, window_end, to_level, kind) -> alert dict
+        self.decisions = []      # model_decisions rows (Day 13), as dicts with service and as_of
 
     def start_run(self, trigger, as_of, git_sha, dry_run=True):
         run_id = len(self.runs) + 1
@@ -68,6 +72,13 @@ class MemoryStore:
         self.reports[key] = {"run_id": run_id, "service": service, "window_start": window[0], "window_end": window[1],
                              "as_of": as_of, "level": level, "prev_level": prev_level, "reasons": split_reasons(reasons),
                              "replay_kind": replay_kind, "signals": results}
+        return list(self.reports).index(key) + 1
+
+    def last_retrain(self, service, since, until):
+        times = [k[1] for k in self.alerts if k[0] == service and k[3] == "retrain"]
+        times += [d["as_of"] for d in self.decisions if d["service"] == service]
+        times = [t for t in times if since < t <= until]
+        return max(times) if times else None
 
     def record_alert(self, service, window_end, kind, from_level, to_level):
         key = (service, window_end, to_level, kind)
@@ -122,6 +133,17 @@ class NeonStore:
                 {"report_id": report_id, "signal": r["signal"], "layer": r["layer"], "value": number(r["value"]),
                  "amber": number(r["amber"]), "red": number(r["red"]), "level": r["level"], "reason": r["reason"],
                  "n": r.get("n")} for r in results])
+        return report_id
+
+    def last_retrain(self, service, since, until):
+        requested = (select(func.max(Alert.window_end))
+                     .where(Alert.service == service, Alert.kind == "retrain", Alert.window_end > since,
+                            Alert.window_end <= until))
+        decided = (select(func.max(ModelDecision.as_of))
+                   .where(ModelDecision.service == service, ModelDecision.as_of > since, ModelDecision.as_of <= until))
+        with self.engine.connect() as conn:
+            times = [t for t in (conn.execute(requested).scalar(), conn.execute(decided).scalar()) if t is not None]
+        return max(times) if times else None
 
     def record_alert(self, service, window_end, kind, from_level, to_level):
         claim = (pg_insert(Alert).values(service=service, window_end=window_end, kind=kind, from_level=from_level,

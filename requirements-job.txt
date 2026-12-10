@@ -7,3 +7,4 @@ pyyaml==6.0.4            # monitoring specs
 psycopg[binary]==3.3.9   # Neon (Postgres) driver; the binary wheel ships libpq, no compiler in the image
 SQLAlchemy==2.1.4        # the ORM (src/drift/db.py, NeonSource), same version as the fraud API
 resend==2.55.1           # alert emails (Day 12); 2.57 is under two weeks old
+mlflow-skinny==3.17.1    # Day 13: download the drift profiles of a promoted fraud model (same as the fraud repo)

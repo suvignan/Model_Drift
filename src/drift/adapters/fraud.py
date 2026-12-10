@@ -52,11 +52,21 @@ def precision(y, alert):
 class FraudAdapter:
     name = "fraud"
 
-    def __init__(self, source, profile_dir, contracts=()):
+    def __init__(self, source, profile_dir, contracts=(), profiles_for=None):
         self.source = source
         self.profile_dir = Path(profile_dir)
         self.contract_rules = list(contracts)      # the spec's data_contracts
+        self.profiles_for = profiles_for           # model hash -> a folder with THAT model's profiles, or None
         self._profiles = None
+
+    def use_model(self, served_hash):
+        """Day 13: after a promotion or rollback the service serves another model; its profiles moved with it
+        (they live in its registry run). Not found -> keep these profiles, and the preflight says red."""
+        if served_hash is None or self.profiles_for is None or str(served_hash)[:12] == (self.model_hash or "")[:12]:
+            return
+        folder = self.profiles_for(str(served_hash)[:12])
+        if folder is not None:
+            self.profile_dir, self._profiles = Path(folder), None
 
     @property
     def model_hash(self):

@@ -42,6 +42,12 @@ jobs:
       TICKETS_URL: ${{ secrets.TICKETS_URL }}
       RECSYS_URL: ${{ secrets.RECSYS_URL }}
       PAGES_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+      # Day 13: the profiles of a promoted fraud model live in its MLflow run; the token may only start the
+      # fraud repo's challenger workflow (fine-grained, that one repo, Actions: write)
+      MLFLOW_TRACKING_URI: ${{ secrets.MLFLOW_TRACKING_URI }}
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      GH_DISPATCH_TOKEN: ${{ secrets.GH_DISPATCH_TOKEN }}
       # Scheduled runs send real emails; manual runs are dry unless the box is unticked
       DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run }}
       TRIGGER: ${{ github.event_name == 'schedule' && 'cron' || 'manual' }}

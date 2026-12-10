@@ -226,12 +226,13 @@ class SignalValue(Base):
 
 
 class Alert(Base):
-    """One row per email. The unique constraint is the duplicate guard: a second insert of the same change fails."""
+    """One row per email, or per retrain request (kind 'retrain', Day 13). The unique constraint is the duplicate
+    guard: a second insert of the same change fails."""
     __tablename__ = "alerts"
     __table_args__ = (
         UniqueConstraint("service", "window_end", "to_level", "kind", name="alerts_one_per_change",
                          postgresql_nulls_not_distinct=True),
-        CheckConstraint("kind IN ('change', 'digest', 'job_failure')", name="alerts_kind_valid"),
+        CheckConstraint("kind IN ('change', 'digest', 'job_failure', 'retrain')", name="alerts_kind_valid_v2"),
         {"schema": "drift"},
     )
 
@@ -246,8 +247,36 @@ class Alert(Base):
     status: Mapped[str] = mapped_column(Text, server_default="pending")   # pending / sent / dry_run / failed
 
 
+class ModelDecision(Base):
+    """One row per champion-vs-challenger decision (Day 13). The dashboard shows it as the model history.
+    A promotion updates its row (awaiting_approval -> promoted + who approved); a rollback is a new row."""
+    __tablename__ = "model_decisions"
+    __table_args__ = (
+        CheckConstraint("decision IN ('rejected', 'awaiting_approval', 'promoted', 'rolled_back', 'error')",
+                        name="model_decisions_decision_valid"),
+        Index("idx_model_decisions_service_time", "service", "created_at"),
+        {"schema": "drift"},
+    )
+
+    decision_id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    service: Mapped[str] = mapped_column(Text)
+    model_name: Mapped[str] = mapped_column(Text)              # the MLflow registered model (fraud / fraud-drill)
+    as_of: Mapped[datetime] = _when()
+    trigger_report_id: Mapped[int | None] = mapped_column(ForeignKey("drift.reports.id"))   # NULL = started by hand
+    champion_version: Mapped[str | None] = mapped_column(Text)
+    challenger_version: Mapped[str | None] = mapped_column(Text)
+    gate_commit: Mapped[str | None] = mapped_column(Text)     # the commit that wrote the gate (rule before numbers)
+    metrics: Mapped[dict | None] = mapped_column(JSONB)
+    gate_results: Mapped[list | None] = mapped_column(JSONB)
+    decision: Mapped[str] = mapped_column(Text)
+    reason: Mapped[str | None] = mapped_column(Text)          # the first failed rule, or the error
+    approved_by: Mapped[str | None] = mapped_column(Text)
+    approved_at: Mapped[datetime | None] = _when(nullable=True)
+
+
 LOGS = [FraudPrediction, TicketPrediction, ServedRecommendation]
-DRIFT_TABLES = [Run, Report, SignalValue, Alert]
+DRIFT_TABLES = [Run, Report, SignalValue, Alert, ModelDecision]
 OWN_TABLES = [TicketLabel, WeeklyArticleSales, Purchase] + DRIFT_TABLES
 SCHEMAS = ["fraud", "tickets", "recsys", "drift"]
 
@@ -306,6 +335,11 @@ def setup_database(engine) -> list[str]:
                     conn.execute(text(f'ALTER TABLE {table.schema}."{table.name}" ADD COLUMN {ddl}'))
                     changes.append(f"added {table.schema}.{table.name}.{column.name}")
             checks = {c["name"] for c in insp.get_check_constraints(table.name, schema=table.schema)}
+            if model in OWN_TABLES:                       # our own tables: a renamed (= changed) check replaces the old
+                defined = {c.name for c in table.constraints if isinstance(c, CheckConstraint)}
+                for name in sorted(checks - defined):
+                    conn.execute(text(f'ALTER TABLE {table.schema}."{table.name}" DROP CONSTRAINT "{name}"'))
+                    changes.append(f"dropped check {name}")
             for constraint in table.constraints:
                 if isinstance(constraint, CheckConstraint) and constraint.name not in checks:
                     conn.execute(AddConstraint(constraint))

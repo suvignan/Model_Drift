@@ -184,5 +184,16 @@ window_rule:
 
 actions:
   amber: {who: "fraud-ml on duty", what: "read the weekly report within 2 working days; note the reason", automatic: none, cooldown_days: 7}
-  red: {who: "fraud-ml on duty + fraud-ops lead", what: "investigate within 1 working day: contracts, then which layer; decide hotfix / retrain / accept", automatic: "none on the model; a contract failure stops the job and keeps last week's report", cooldown_days: 3}
+  red:
+    who: "fraud-ml on duty + fraud-ops lead"
+    what: "investigate within 1 working day: contracts, then which layer; decide hotfix / retrain / accept"
+    automatic: "a challenger may be TRAINED (below); replacing the model always needs a human approval"
+    cooldown_days: 3
+    # Day 13. Only the label layer (recall / precision vs expected), red in 2 windows in a row, starts a challenger.
+    # Input or score drift alone never does: December 2020 moved every input and the score (Day 5) while recall held;
+    # it was prior drift (fewer frauds), and a model retrained on it would learn nothing the champion lacks.
+    retrain:
+      when: ["label layer red", "2 consecutive red windows"]
+      cooldown_days: 7                # one challenger a week at most: a gate run costs a training + a human review
+      workflow: {repo: suvignan/Fraud-Detection, file: challenger.yml, ref: main}
   workload_red: {who: "fraud-ops lead", what: "re-plan analyst capacity within 1 working day; if alerts fall by half, consider a lower cutoff (opportunity)", automatic: none, cooldown_days: 7}

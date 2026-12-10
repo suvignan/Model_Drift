@@ -4,12 +4,15 @@
     python -m drift.run --no-dry-run --trigger cron                            # the scheduled run: real emails
 
 Environment (GitHub secrets; locally .env): DRIFT_JOB_URL (the drift_job login, never the owner), FRAUD_URL,
-TICKETS_URL, RECSYS_URL, RESEND_API_KEY, ALERT_FROM, ALERT_TO, PAGES_URL (Evidently reports), DASHBOARD_URL.
+TICKETS_URL, RECSYS_URL, RESEND_API_KEY, ALERT_FROM, ALERT_TO, PAGES_URL (Evidently reports), DASHBOARD_URL,
+MLFLOW_TRACKING_URI/USERNAME/PASSWORD (read-only use: the profiles of a promoted fraud model).
 DRIFT_FIRE_DRILL=red / green registers a fixture service that is forced red (amt x 1.3) or normal (Subtask 9).
 """
 import argparse
+import json
 import logging
 import os
+import urllib.request
 from pathlib import Path
 
 import pandas as pd
@@ -18,6 +21,7 @@ from drift.adapters import FraudAdapter, NeonSource, ParquetSource, RecsysAdapte
 from drift.adapters import fraud, recsys, tickets
 from drift.components.drift_job import run, service_status
 from drift.components.notify import ResendNotifier
+from drift.components.registry import registry_profiles
 from drift.components.store import NeonStore
 from drift.db import get_engine
 from drift.spec.loader import load_spec
@@ -30,7 +34,8 @@ def neon_adapters(engine, specs, profiles, traffic="live", recsys_rolling=False)
     made = {}
     if "fraud" in specs:
         made["fraud"] = FraudAdapter(NeonSource(engine, fraud.NEON_TABLES, traffic), profiles,
-                                     contracts=specs["fraud"]["data_contracts"])
+                                     contracts=specs["fraud"]["data_contracts"],
+                                     profiles_for=registry_profiles)      # Day 13: profiles move with the model
     if "tickets" in specs:
         made["tickets"] = TicketsAdapter(NeonSource(engine, tickets.NEON_TABLES, traffic), profiles,
                                          contracts=specs["tickets"]["data_contracts"],
@@ -52,6 +57,26 @@ def fire_drill(root, state):
                                                              "labels": "trans_date_trans_time"},
                            {"labels": "label_arrived_at"})
     return spec, FraudAdapter(source, root / "tests/fixtures/profiles", contracts=spec["data_contracts"])
+
+
+def github_dispatcher(specs):
+    """Day 13: start a service's challenger workflow (actions.red.retrain.workflow in its spec) through the GitHub API.
+    GH_DISPATCH_TOKEN = a fine-grained token for that one repo, Actions: write only. No token = no dispatcher."""
+    token = os.environ.get("GH_DISPATCH_TOKEN")
+    if not token:
+        return None
+
+    def dispatch(service, as_of, report_id):
+        flow = specs[service]["actions"]["red"]["retrain"]["workflow"]
+        body = {"ref": flow["ref"], "inputs": {"as_of": f"{as_of:%Y-%m-%d}", "trigger_report_id": str(report_id)}}
+        request = urllib.request.Request(
+            f"https://api.github.com/repos/{flow['repo']}/actions/workflows/{flow['file']}/dispatches",
+            data=json.dumps(body).encode(), method="POST",
+            headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(request, timeout=30) as response:    # 204 = accepted; an error raises
+            logging.getLogger("drift.job").info("%s: challenger requested (HTTP %s)", service, response.status)
+
+    return dispatch
 
 
 def links_for(service, window_end):
@@ -86,7 +111,8 @@ def main():
     if not args.dry_run and not all([notifier.api_key, notifier.sender, notifier.to]):
         raise SystemExit("--no-dry-run needs RESEND_API_KEY, ALERT_FROM and ALERT_TO")
     statuses = run(specs, adapters, NeonStore(engine), notifier, as_of, trigger=args.trigger, dry_run=args.dry_run,
-                   statuses_from=service_status, links_for=links_for, digest=args.trigger == "cron")
+                   statuses_from=service_status, links_for=links_for, digest=args.trigger == "cron",
+                   dispatcher=github_dispatcher(specs))
     print({k: v for k, v in statuses.items()})
     if any(v != "ok" for v in statuses.values()):
         raise SystemExit(1)                            # the workflow run shows red too

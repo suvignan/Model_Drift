@@ -14,7 +14,8 @@ import pandas as pd
 from drift.adapters.recsys import top_articles, week_profile
 from drift.metrics.distances import js_drift
 from drift.metrics.psi import psi, score_from_counts
-from drift.profiles.profile import (bin_counts_categorical, bin_counts_numeric, load_profile, make_profile,
+from drift.profiles.fraud_build import FEATURE_KIND, build_fraud_profiles
+from drift.profiles.profile import (bin_counts_numeric, load_profile, make_profile,
                                     save_profile, window_counts)
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,9 +33,6 @@ FRAUD_HASH = hashlib.md5((FRAUD_REPO / "models/model.json").read_bytes()).hexdig
 TICKETS_HASH = json.loads((TICKETS_REPO / "models/manifest.json").read_text())["checksums"][
     "models/logreg_b.joblib"][:12]                                                                # /version model_sha256
 SERVED = json.loads((RECSYS_REPO / "artifacts/recommendation_table/serving/serving_manifest.json").read_text())
-
-FEATURE_KIND = {"amt": "psi", "age": "psi", "secs_since_last": "psi", "card_avg_amt_before": "psi",
-                "amt_ratio": "psi", "hour": "psi", "txn_count_24h": "psi", "category": "js", "is_first_txn": "js"}
 
 
 def commit_of(repo):
@@ -56,14 +54,22 @@ windows = {"val": val}
 for m in sorted(current["month"].unique()):
     windows[m] = current[current["month"] == m]
 
-fraud_reference = {
-    "service": "fraud", "baseline": "reference", "created": TODAY, "model_hash": FRAUD_HASH,
-    "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
-               "rows": len(reference), "period": "2019-01-01..2020-03-20"},
-    "features": {},
-}
-for feature, kind in FEATURE_KIND.items():
-    fraud_reference["features"][feature] = make_profile(reference[feature], kind)
+# The 3 profiles come from drift.profiles.fraud_build (the challenger training builds its own with the same code)
+CUTOFF = 0.90
+scores_val = pd.read_parquet(PROC / "fraud/scores_val.parquet")
+scores_cur = pd.read_parquet(PROC / "fraud/scores_current.parquet")
+scores_ref = pd.read_parquet(PROC / "fraud/scores_reference.parquet")
+assert (scores_ref["trans_date_trans_time"].to_numpy() == reference["trans_date_trans_time"].to_numpy()).all()
+val_scores = scores_val["score"].values
+val_y = scores_val["is_fraud"].values
+built = build_fraud_profiles(
+    reference, scores_ref["score"].values, val_scores, val_y, CUTOFF, FRAUD_HASH,
+    {"created": TODAY, "commit": commit_of(FRAUD_REPO), "ref_period": "2019-01-01..2020-03-20",
+     "val_period": "2020-03-21..2020-06-21", "seasonal_period": "2019-01..2019-12",
+     "seasonal_months": [f"2019-{k:02d}" for k in range(1, 13)]})
+fraud_reference, fraud_val_scores, fraud_seasonal = (built["fraud_reference"], built["fraud_val_scores"],
+                                                     built["fraud_seasonal"])
+score_edges = fraud_val_scores["features"]["score"]["edges"]
 save_profile(fraud_reference, OUT / "fraud_reference.json")
 
 loaded = load_profile(OUT / "fraud_reference.json")
@@ -83,28 +89,6 @@ assert gap <= TOL
 
 
 # ---------- fraud: scores vs val (Day 5 tail bins) ----------
-CUTOFF = 0.90
-scores_val = pd.read_parquet(PROC / "fraud/scores_val.parquet")
-scores_cur = pd.read_parquet(PROC / "fraud/scores_current.parquet")
-val_scores = scores_val["score"].values
-val_y = scores_val["is_fraud"].values
-
-deciles = np.quantile(val_scores, np.linspace(0, 1, 11))
-tail = np.quantile(val_scores, [0.95, 0.99, 0.995, 0.999])
-score_edges = np.unique(np.concatenate([deciles, tail, [CUTOFF]]))
-score_edges[0], score_edges[-1] = -np.inf, np.inf
-
-val_alert = val_scores >= CUTOFF
-fraud_val_scores = {
-    "service": "fraud", "baseline": "val", "created": TODAY, "model_hash": FRAUD_HASH,
-    "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
-               "rows": len(scores_val), "period": "2020-03-21..2020-06-21"},
-    "cutoff": CUTOFF,
-    "tpr": float((val_alert & (val_y == 1)).sum() / (val_y == 1).sum()),
-    "fpr": float((val_alert & (val_y == 0)).sum() / (val_y == 0).sum()),
-    "alert_rate": float(val_alert.mean()),
-    "features": {"score": {"kind": "psi", "edges": score_edges, "counts": bin_counts_numeric(val_scores, score_edges)}},
-}
 save_profile(fraud_val_scores, OUT / "fraud_val_scores.json")
 
 loaded = load_profile(OUT / "fraud_val_scores.json")
@@ -125,23 +109,10 @@ assert gap <= TOL
 # ---------- fraud: each reference month on its own, for the seasonal check ----------
 # Keys "<signal>@<YYYY-MM>". Inputs use that month's own quantile edges (as psi(last_year, now) does);
 # the score uses the val tail-bin edges (as score_psi_tail does).
-scores_ref = pd.read_parquet(PROC / "fraud/scores_reference.parquet")
 ref_month = reference["trans_date_trans_time"].dt.strftime("%Y-%m")
 score_ref_month = scores_ref["trans_date_trans_time"].dt.strftime("%Y-%m")
 SEASONAL = ["secs_since_last", "txn_count_24h"]
 
-fraud_seasonal = {
-    "service": "fraud", "baseline": "same_month_in_reference", "created": TODAY, "model_hash": FRAUD_HASH,
-    "source": {"repo": "Fraud-Detection", "commit": commit_of(ROOT.parent / "Fraud Detection"),
-               "rows": len(reference), "period": "2019-01..2019-12"},
-    "features": {},
-}
-for month in [f"2019-{k:02d}" for k in range(1, 13)]:
-    for feature in SEASONAL:
-        fraud_seasonal["features"][f"{feature}@{month}"] = make_profile(reference.loc[ref_month == month, feature], "psi")
-    month_scores = scores_ref.loc[score_ref_month == month, "score"].values
-    fraud_seasonal["features"][f"score_psi_tail@{month}"] = {
-        "kind": "psi", "edges": score_edges, "counts": bin_counts_numeric(month_scores, score_edges)}
 save_profile(fraud_seasonal, OUT / "fraud_seasonal.json")
 
 loaded = load_profile(OUT / "fraud_seasonal.json")

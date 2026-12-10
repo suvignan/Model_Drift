@@ -137,12 +137,39 @@ def judge_window(spec, adapter, window, as_of, checks, prev_signals):
     return results + [as_result(c) for c in checks], level, reasons
 
 
+# ---------- Day 13: a red label layer may ask for a challenger ----------
+
+def retrain_wanted(spec, results, prev_signals):
+    """actions.red.retrain: a label-layer signal red in this window AND in the window before. Input or score drift
+    alone never retrains: December 2020 was prior drift with a healthy model, and a retrain can't fix that."""
+    if not spec.get("actions", {}).get("red", {}).get("retrain"):
+        return False
+    label = {s["name"] for s in spec["signals"] if s.get("layer") == "label"}
+    red_now = any(r["signal"] in label and r["level"] == "red" for r in results)
+    red_before = any(prev_signals.get(name) == "red" for name in label)
+    return red_now and red_before
+
+
+def request_retrain(store, dispatcher, service, as_of, report_id):
+    """Claim the request first (the alerts table's unique key: one request per service and as_of), then dispatch."""
+    if not store.record_alert(service, as_of, "retrain", None, "red"):
+        logger.info("%s: challenger already requested for %s", service, as_of.date())
+        return
+    try:
+        dispatcher(service, as_of, report_id)
+    except Exception:
+        store.alert_sent(service, as_of, "retrain", "red", "failed")
+        raise
+    store.alert_sent(service, as_of, "retrain", "red", "sent")
+
+
 # ---------- the run ----------
 
 def run(specs, adapters, store, notifier, as_of, trigger="manual", dry_run=True, replay_kind=None, statuses_from=None,
-        links_for=None, digest=False):
+        links_for=None, digest=False, dispatcher=None):
     """Run every service. statuses_from(spec) -> the service's status dict (None: no running service to ask, as in a
-    backfill over old logs). links_for(service, window_end) -> {"name": url}. Returns {service: "ok" | "failed: ..."}."""
+    backfill over old logs). links_for(service, window_end) -> {"name": url}. dispatcher(service, as_of, report_id)
+    starts a challenger (Day 13; None = never). Returns {service: "ok" | "failed: ..."}."""
     as_of = pd.Timestamp(as_of)
     run_id = store.start_run(trigger, as_of, git_sha(), dry_run)
     send_emails = trigger != "backfill"                # history never emails
@@ -154,6 +181,8 @@ def run(specs, adapters, store, notifier, as_of, trigger="manual", dry_run=True,
             checks = []
             if statuses_from and "service_check" in spec:
                 status = statuses_from(spec)
+                if hasattr(adapter, "use_model"):          # Day 13: the profiles of the model actually serving
+                    adapter.use_model(status.get(spec["service_check"]["hash_field"]))
                 checks = [c for c in (preflight(spec, adapter, status), log_completeness(spec, status)) if c]
 
             for kind, window in windows_to_judge(spec, as_of):
@@ -166,8 +195,23 @@ def run(specs, adapters, store, notifier, as_of, trigger="manual", dry_run=True,
                 if kind != "current":
                     reasons.append(f"re-checked with the labels that arrived by {as_of:%Y-%m-%d}")
 
+                # Day 13: ask for a challenger? (the decision is written into the report's reasons)
+                retrain = False
+                if send_emails and retrain_wanted(spec, results, prev_signals):
+                    days = spec["actions"]["red"]["retrain"]["cooldown_days"]
+                    last = store.last_retrain(name, as_of - pd.Timedelta(days=days), as_of)
+                    if last is not None:
+                        reasons.append(f"retrain skipped: cooldown ({days} days; last request {last:%Y-%m-%d})")
+                    elif dry_run or dispatcher is None:
+                        reasons.append("retrain wanted: label layer red 2 windows in a row (not requested: dry run)")
+                    else:
+                        retrain = True
+                        reasons.append("retrain requested: label layer red 2 windows in a row (challenger workflow)")
+
                 # 5. SAVE (one transaction)
-                store.save_report(run_id, name, window, as_of, results, level, reasons, prev, replay_kind)
+                report_id = store.save_report(run_id, name, window, as_of, results, level, reasons, prev, replay_kind)
+                if retrain:
+                    request_retrain(store, dispatcher, name, as_of, report_id)
                 if kind == "current":
                     summary.append({"service": name, "level": level, "window": window, "reasons": reasons})
                 logger.info("%s %s %s..%s: %s (was %s) %s", name, kind, window[0].date(), window[1].date(), level,
